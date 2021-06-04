@@ -1,15 +1,15 @@
-function [par_pp, par_d] = INITMORPH(par_pp, par_n)
-% "INITMORPH" assigns initial (random) morpholgy of the primaries within...
-    % individual aggregates.
+function par_pp = INIT_MORPH(par_pp)
+% "INIT_MORPH" assigns initial (random) morpholgy of the primaries...
+    % ...within individual aggregates.
 
 % NOTE: Only suggested for initialization of aggregates with...
     % ...a few number of primaries.
+% ----------------------------------------------------------------------- %
 
-% Inputs/Outputs:
+% Input/Output:
 % par_pp: An array of primary particle information (containing their...
     % ...indices, sizes, and locations)
-% par_n: Size distribution of primaries
-% par_r: Spatial location of the (independent) particle centers
+% ----------------------------------------------------------------------- %
 
 n_par = size(par_pp,1); % Total number of aggregates
 
@@ -79,8 +79,5 @@ for i = 1 : n_par
     end
     
 end
-
-[~, par_d] = COL.EQUIV(par_pp, par_n); % Assigning radius of gyration as...
-    % ...the equivalent size of the aggregates
 
 end

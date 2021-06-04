@@ -1,12 +1,16 @@
-function par = INITLOC(dom_size, par)
-% "INITLOC" randomly distributes the particles throughout the...
+function par = INIT_LOC(dom_size, par)
+% "INIT_LOC" randomly distributes the particles throughout the...
     % ...computational domain.
+% ----------------------------------------------------------------------- %
 
 % Inputs:
     % dom_size: Computational domain size
     % par: Particle information structure
+% ----------------------------------------------------------------------- %
+
 % Output:
     % par_r: Particle center of mass array
+% ----------------------------------------------------------------------- %
 
 % Initialization of the location array
 n_par = size(par.n,1); % Total number of (independent) particles
@@ -32,9 +36,11 @@ rmv = rmv1 + rmv2;
 ind_pars(rmv,:) = [];
 
 % Generating the "OVR" inputs:
-d_pars = [repelem(par_dmax,n_par,1), repmat(par_dmax,n_par,1)]; % size input
+d_pars = [repelem(par_dmax, n_par, 1), repmat(par_dmax, n_par, 1)];
+    % size input
 d_pars(rmv,:) = [];
-r_pars = [repelem(par.r,n_par,1), repmat(par.r,n_par,1)]; % location input
+r_pars = [repelem(par.r, n_par, 1), repmat(par.r, n_par, 1)];
+    % location input
 r_pars(rmv,:) = [];
 
 ovrs = COL.OVR(r_pars, d_pars); % Checking initial overlapping...
@@ -48,10 +54,11 @@ while ~ isempty(find(ovrs == 1, 1))
     % Updating the location of overlapped particles
     ind_updt = ind_pars(ovrs == 1, 1); % Indices of updated particles
     ind_updt = unique(ind_updt); % removing repeating indices
-    par.r(ind_updt) = rand(size(ind_updt,1),3) .* (repmat((dom_size)',...
-        size(ind_updt,1),1) - repmat(par_dmax(ind_updt),1,3)) + ...
+    par.r(ind_updt, 1:3) = rand(size(ind_updt,1),3) .*...
+        (repmat((dom_size)', size(ind_updt,1),1) -...
+        repmat(par_dmax(ind_updt),1,3)) +...
         (repmat(par_dmax(ind_updt),1,3) ./ 2);
-    r_pars = [repelem(par.r,n_par), repmat(par.r,n_par,1)];
+    r_pars = [repelem(par.r,n_par,1), repmat(par.r,n_par,1)];
     r_pars(rmv,:) = [];
     ovrs = COL.OVR(r_pars, d_pars); % Rechecking the overlapping
     
@@ -62,8 +69,10 @@ end
 
 % Updating the primary particle locations based on their new random...
     % ...center positions
+pp_rc = COL.EQUIV(par.pp, par.n); % Initial particle centers
 par_pp = cell2mat(par.pp);
-par_pp(:,3:5) = par_pp(:,3:5) + repelem(par.r, par.n, 1);
-par.pp = mat2cell(par_pp,par.n);
+par_pp(:,3:5) = par_pp(:,3:5) - repelem(pp_rc, par.n, 1) +...
+    repelem(par.r, par.n, 1);
+par.pp = mat2cell(par_pp, par.n);
 
 end

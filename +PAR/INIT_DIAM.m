@@ -1,7 +1,8 @@
-function [pp_d, pp_n] = INITDIAM(n_par, n_pp, d_pp)
-% "INITDIAM" assigns a normal distribution to the global primary...
+function [pp_d, pp_n] = INIT_DIAM(n_par, n_pp, d_pp)
+% "INIT_DIAM" assigns a normal distribution to the global primary...
     % ...particle sizes and another normal size distribution to the...
     % ...primaries within the aggregates.
+% ----------------------------------------------------------------------- %
 
 % Inputs:
     % n_par: The total number of (independent) particles.
@@ -9,10 +10,13 @@ function [pp_d, pp_n] = INITDIAM(n_par, n_pp, d_pp)
         % ...particle (a 2*1 vector).
     % d_pp: The global mean size and standard deviation of primaries...
         % ...as well as the size standard deviation within the aggregates.
+% ----------------------------------------------------------------------- %
+
 % Outputs:
     % pp_d: Primary particle sizes
     % pp_n: Primary particle number distribution (numbers within each...
         % ...particle) 
+% ----------------------------------------------------------------------- %
 
 pp_d = zeros(n_par,1); % declaring the diameter array
 pp_n = zeros(n_par,1); % declaring the number array
@@ -47,7 +51,7 @@ i = 0;
 
 % Assigning the size distribution to internal aggregate primaries
 while ~ isempty(chk)
-    pp_d = repelem(pp_d,pp_n) + d_pp(3) .* dist2;
+    pp_d = repelem(pp_d, pp_n, 1) + d_pp(3) .* dist2;
     chk = find(pp_d <= 0,1);
     if i > 1e2
         error('error generating the initial size distribution! (negative vales: 2nd level)\n')
