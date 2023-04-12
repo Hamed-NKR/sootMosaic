@@ -85,10 +85,16 @@ for j = 1 : 2
 
     % plot temporal aggregate area vs. number data
     for i = 1 : n_dat
+        dpp0 = zeros(length(parsdata{j}(i).npp), 1);
+        for k = 1 : length(dpp0)
+            pp0 = parsdata{j}(i).pp{k};
+            dpp0(k) = sqrt(sum(pp0(:,2)).^2) / parsdata{j}(i).npp(k);
+        end
+                
         p{i,j} = scatter(parsdata{j}(i).npp, ((parsdata{j}(i).da ./...
-            parsdata{j}(i).dpp_g(:,1)).^2 * pi / 4) ./ parsdata{j}(i).npp,...
+            dpp0).^2 * pi / 4) ./ parsdata{j}(i).npp,...
             ms(i), mc(i,:), mt{i}, 'LineWidth', 1);
-
+        
         if j == 1
             if i == 1
                 legtxt{i} = strcat('$n_{agg}/n_{agg_0}$ =',...
