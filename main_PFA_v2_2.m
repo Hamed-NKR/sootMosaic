@@ -144,7 +144,8 @@ for i = 1 : n_try
     
     % 1st stage DLCA iterations
     while (j <= j_max) &&...
-            (sum(cat(1, pars.n) >= npp_max) < round(0.9 * length(cat(1, pars.n))))
+            (sum(cat(1, pars.n) >= npp_max) < round(0.9 * length(cat(1, pars.n)))) &&...
+            (length(pars.n) > 1)
         pars = TRANSP.MARCH(pars, fl, params_const); % Solve for transport
         
         pars = TRANSP.PBC(params_ud.Value(2:4), pars); % Apply periodic BCs
