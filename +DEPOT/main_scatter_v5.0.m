@@ -44,7 +44,7 @@ gsd_dpp = 1.2; % geometric standard deviation of ~
 cn_scat = 0.6; % proportion of random aggregates chosen for bivariate sampling
 
 % address of aggregate library to be imported for scaling and dispersion
-fdir = 'D:\HN\DLCA\AUG-02-22\sigmapp1\3';
+fdir = 'D:\Hamed\CND\PhD\My Articles\DLCA1\Results\DAT\Desktop-simulations\AUG-02-22\sigmapp1\3';
 fname = 'wsp_sigmapp_1.3_Aug9';
 varname = 'pp0';
 vardir = '';
@@ -142,7 +142,7 @@ n_scat = round(cn_scat * length(pars_raw.n));
 mu_log_2d = [log(gm_da), log(gm_dpp)];
 sigma_log_2d = [log(gsd_da), log(gsd_dpp)];
 
-rho = D_TEM * (sigma_log_2d(2) / sigma_log_2d(1)); % estimated bivariate correlation
+rho = D_TEM * sigma_log_2d(1) / sigma_log_2d(2); % estimated bivariate correlation
 
 % covariance matrix in log-log space
 sigma_cov = [sigma_log_2d(1)^2, rho * sigma_log_2d(1) * sigma_log_2d(2); 
