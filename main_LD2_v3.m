@@ -6,8 +6,8 @@ close all
 %% Load scaled first-stage LD aggregates %%
 
 % address of data library to be imported
-fdir = 'D:\Hamed\CND\PhD\My Articles\DLCA2\mainscatter_sigmapp10';
-fname = '19NOV24';
+fdir = 'D:\Hamed\CND\PhD\My Articles\DLCA2\mainscatter_sigmapp13';
+fname = '18NOV24';
 varname = 'pars_out';
 
 % load previously scaled stage 1 aggregate data
@@ -157,11 +157,12 @@ while (k <= k_max) && (ind_dat <= n_dat) && (length(pars_LD2.n) > 1)
     % update characteristic sizes
     pars_LD2 = PAR.SIZING(pars_LD2);
     
-    % update projected area sizes
-    pars_LD2.da = 2 * sqrt(PAR.PROJECTION(pars_LD2, [], n_mc_prj,...
-        n_ang_prj, [], opts_prj) / pi);
-
-
+    % update projected area sizes (if necessary)
+    if ~strcmp(opts_mobil.mtd, 'interp')
+        pars_LD2.da = 2 * sqrt(PAR.PROJECTION(pars_LD2, [], n_mc_prj,...
+            n_ang_prj, [], opts_prj) / pi);
+    end
+    
     % update mobility properties
     pars_LD2 = TRANSP.MOBIL(pars_LD2, fl, params_const, opts_mobil);
     
@@ -175,7 +176,7 @@ while (k <= k_max) && (ind_dat <= n_dat) && (length(pars_LD2.n) > 1)
     ensdata.da(k,1:2) = [geomean(pars_LD2.da), UTILS.GEOSTD(pars_LD2.da)];
     ensdata.dm(k,1:2) = [geomean(pars_LD2.dm), UTILS.GEOSTD(pars_LD2.dm)];
     
-    if ensdata.n_agg(ind_dat) <= (r_n_agg(ind_dat) * ensdata.n_agg(1))
+    if ensdata.n_agg(k) <= (r_n_agg(ind_dat) * ensdata.n_agg(1))
         
         % save data of individual aggregates in selected times
         parsdata(ind_dat).pp = pars_LD2.pp;
