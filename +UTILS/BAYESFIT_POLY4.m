@@ -85,8 +85,9 @@ b4 = B_samples(5, :);
 
 % compute polynomial slopes at each x_fit using all posterior samples
 for i = 1 : n_samples
-    alpha_samples(:, i) = b1(i) + 2 * b2(i) * log_xfit +...
-        3 * b3(i) * log_xfit.^2 + 4 * b4(i) * log_xfit.^3;
+    alpha_samples(:, i) = 3 + b1(i) + 2 * b2(i) * log_xfit +...
+        3 * b3(i) * log_xfit.^2 + 4 * b4(i) * log_xfit.^3; % adding 3 to...
+        % ...convert to Dm
 end
 
 % posterior summary of slope
