@@ -76,7 +76,7 @@ function dataset_file = resolve_missing_dataset_file(dataset_src)
 if isempty(dataset_src.url)
     error('PFAL:LOAD_MAIN_LD2_DATASET:MissingFileOnDisk', ...
         ['LD2 dataset file for "%s" was not found: %s\n' ...
-        'Run main_scatter_v8 or set dataset.url in the LD2 config.'], ...
+        'Run main_scatter_v8 or main_scale_v2, or set dataset.url in the source-specific LD2 config.'], ...
         dataset_src.id, dataset_src.file);
 end
 
@@ -99,11 +99,9 @@ end
 end
 
 function dataset_file = default_cache_file(configured_file)
-%DEFAULT_CACHE_FILE Put remote MAT downloads in data/main_ld2 by default.
+%DEFAULT_CACHE_FILE Use the source-specific configured path by default.
 
-[~, file_name, file_ext] = fileparts(configured_file);
-dataset_file = fullfile(repo_root(), 'data', 'main_ld2', ...
-    strcat(file_name, file_ext));
+dataset_file = configured_file;
 
 end
 
