@@ -208,6 +208,75 @@ Pass per-scan statistics or distributions and the resolved configuration to `INV
 Before a run, pass flows, temperature, and pressure to `INV.OP_RANGE` to screen setpoints.
 Sheath flows outside the instrument range are refused.
 
+## Validate the procedure
+
+`QA.TEST_INV_COVERAGE` scores the procedure on synthetic scans. Each draw simulates
+Poisson counts from a phantom on a finer grid than the one inverted, inverts them,
+and checks whether the 95 percent intervals hold the true values. The rows cover
+in-window statistics on smooth and structured phantoms, kernel error, grid and
+kernel-draw convergence, noise bias, regularization accuracy, predictive checks,
+above-window bounds, row grouping and the nuisance fit. A row whose code is not
+available yet states its inputs and acceptance rule and is reported as pending.
+
+```matlab
+QA.TEST_INV_COVERAGE                    % smoke subset, 3 draws
+QA.TEST_INV_COVERAGE('short')           % every case, 10 draws
+QA.TEST_INV_COVERAGE('manifest')        % required results of the gate
+QA.TEST_INV_COVERAGE('full', 'Rows', {'structured_phantoms'}, ...
+    'Output', 'gate_run.mat')           % release counts for one row
+```
+
+| Level | Draws per case | Use |
+| --- | --- | --- |
+| `smoke` | 3, first case of each row of the smoke subset | Package test run |
+| `short` | 10 and a 20-draw confirmation, fewer for costly cases | Execution check of every case (about 20 minutes), statistical checks report insufficient evidence |
+| `standard` | 30 and a 60-draw confirmation | Development |
+| `full` | 200 and a 400-draw confirmation | Release gate |
+
+At the `full` level a case passes with 180 of 200 draws covered. Otherwise 400
+fresh draws follow and the case passes with 552 of the 600. The pooled proportion
+of each row must lie between 0.90 and 0.99.
+`config/main_inv/DEFAULTS.md` (section 17) gives the exact rules, their
+operating characteristics and the files that enter the dependency digest.
+`Rows` and `Cases` select part of the catalog, so a long run can be split over
+several processes and each part saved with `Output`. A selected part is marked
+partial and never releases on its own.
+
+Each row reports a `status` next to `pass`. A statistic is scored, withheld for
+a reason its case expects, or incomplete, and incomplete items block release.
+Below `full`, statistical checks report insufficient evidence. Deterministic
+checks fail at every level, and at `standard`, where the screen runs on every
+draw, an unresolved test or a withholding without a declared reason is
+incomplete with `pass` false. `Config` names the procedure file that every
+case and rule row uses.
+
+```matlab
+r = INV.DIAGNOSE('release', run_record, cfg);
+```
+
+The call is true only for a run record whose gate record belongs to the same
+dependency and configuration digest, holds every result of the manifest of the
+installed catalog exactly once and has every applicable row passed. A shorter level, a partial
+or incomplete record, a pending row or a changed file in the digest list gives
+false and the reasons.
+
+`INV.DIAGNOSE` also computes the per-scan checks, one name for each.
+`INV.DIAGNOSE('all', inputs, cfg)` runs every check whose input is present. A
+flag never changes a result or removes a scan.
+
+| Check | What it tests |
+| --- | --- |
+| `lambda_grid_edge`, `lambda_width` | Evidence maximum inside the lambda grid and width of the lambda posterior |
+| `global_predictive`, `draw_predictive` | Residual sum and replicated counts against a simulated reference |
+| `residual_structure` | Runs and lag-one autocorrelation of the residuals |
+| `lambda_crosscheck`, `family_sensitivity`, `grid_sensitivity` | Change of the statistics under other lambdas, prior families and grids |
+| `active_bound_share` | Share of cells at the zero bound |
+| `sampler_agreement` | Constrained sampler against the delta interval |
+| `up_down`, `route_agreement`, `variant_agreement` | Agreement of scan directions, routes and 2D variants |
+| `tail_parametric_vs_bound`, `aac_comparison` | Parametric tail against the bound, distance to the aerodynamic distribution |
+| `nuisance_at_bound`, `impactor_range` | Nuisance parameters at a bound, impactor flow and D50 |
+| `term_response`, `scan_profile_departure` | Each drawn term moves its statistic, scan against the repeat profile |
+
 ## Function reference
 
 Each file is under `+INV/`. Function help gives the arguments and units.
@@ -278,6 +347,8 @@ Each file is under `+INV/`. Function help gives the arguments and units.
 | `PEAK_FIT.m` | Latent lognormal peak fitting |
 | `MOMENTS.m` | Scan-window moments and tail bounds |
 | `STAT_RESPONSE.m` | Statistic response diagnostics |
+| `DIAGNOSE.m` | Per-scan diagnostics and the release predicate |
+| `RELEASE_GATE.m` | Gate arithmetic, dependency digest and gate record |
 | `CALIB_K.m` | Density calibration factor, range flags, and source record |
 | `MASS.m` | Mass concentration from number distributions |
 | `GROUP_AVG.m` | Group means of per-scan results with Student t or day random-effects intervals |
