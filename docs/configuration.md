@@ -150,6 +150,12 @@ choice uses direct raster rendering.
 
 ## Inversion settings
 
+| Key | Rule | Purpose |
+| --- | --- | --- |
+| `inputs.record_ids` | Campaign | Database record ids to read, empty for all |
+| `observation.dead_time_unit` | Campaign | `unknown` keeps the nominal bin exposure, `microsecond` sets the live time to the bin time less the dead time |
+| `scan.cpc_detector_mode` | Campaign, data, configuration | Counter detector mode text, from the database run header when it holds one |
+
 `opts.RequiredPaths` lists required input keys for the calling stage.
 Resolved International System of Units (SI) values are in `cfg_inv.si` when the
 loader result is assigned to `cfg_inv`.

@@ -20,11 +20,18 @@ function result = BAYESF(a, b, grid, opts)
 %     max_refine_count: Midpoint refinements per support, default 6
 %     posterior_tol_1: Moment and quantile change / SD, default 0.01 (-)
 %     width_flag_decades: D2 threshold, default 0.5 (decades)
+%     factorization_1: Factorization returned by an earlier call with the...
+%         ...same whitened kernels and the same families and lengths. It...
+%         ...depends on the kernel and the prior only, so it serves any new...
+%         ...column observation with fixed weights. A kernel that differs...
+%         ...from the factored one is refused
 % Outputs:
 %     result: Curves per scan/family/length, normalized lambda and length...
 %         ...probabilities, integrated and pooled family scores, selected...
 %         ...nonnegative modes and cross-checks. All log scores refer to...
-%         ...whitened data and omit the common whitening Jacobian
+%         ...whitened data and omit the common whitening Jacobian....
+%         ...factorization_1 holds the reusable factorization of every scan,...
+%         ...family and length
 % ----------------------------------------------------------------------- %
 % Method: Sipkens et al. (2020, part II, Eqs. 30-34).
 % Adopted from +invert/bayesf_precomp.m.
@@ -42,6 +49,8 @@ function result = BAYESF(a, b, grid, opts)
 %     ...pooled family scores, widening, refinement and tail diagnostics.
 % Modified 19 Nov 2026: unit-bearing fields, validation, report curves and...
 %     ...quiet cross-check calls. No dialogs or data-based stage-two prior.
+% Modified 21 Nov 2026: reusable factorization for fixed weights, checked by...
+%     ...a digest of the complete kernel and prior.
 % Evidence is conditional on estimated weights and their reference scale.
 % Conditional probabilities at each length multiply length_probability_1...
 %     ...before POST_MIX; selected_1 is a point diagnostic, not that mixture.
@@ -66,6 +75,10 @@ if ~isvector(grid) || numel(grid) ~= ns
 end
 opts = options(opts, grid{1});
 nf = numel(opts.families_1);
+earlier = opts.factorization_1;
+opts.factorization_1 = [];
+check_factorization(earlier, opts, ns);
+entries = cell(ns, nf);
 curves = cell(ns, nf);
 scores = zeros(ns, nf);
 resolved = false(ns, nf);
@@ -84,11 +97,15 @@ for i = 1:ns
         lengths = NaN;
         if strcmp(family, 'exp'), lengths = opts.length_grid_decades; end
         parts = cell(numel(lengths), 1);
+        factors = cell(numel(lengths), 1);
         for k = 1:numel(lengths)
             l = prior(family, lengths(k), grid{i}, size(a{i}, 2));
-            parts{k} = integrate(a{i}, b{i}, l, opts);
+            old = [];
+            if ~isempty(earlier), old = earlier.entries{i, f}{k}; end
+            [parts{k}, factors{k}] = integrate(a{i}, b{i}, l, opts, old);
             parts{k}.length_decades = lengths(k);
         end
+        entries{i, f} = factors;
         c = vertcat(parts{:});
         logs = [c.log_integral_1]';
         total = logsum(logs);
@@ -123,7 +140,8 @@ for i = 1:ns
     end
     covariance = INV.POSTERIOR(a{i}, last_l);
     l = prior(family, c(k).length_decades, grid{i}, size(a{i}, 2));
-    checks = INV.LAMBDA_XCHECK(a{i}, b{i}, l, c(k).lambda_cm3);
+    checks = INV.LAMBDA_XCHECK(a{i}, b{i}, l, c(k).lambda_cm3, ...
+        entries{i, chosen}{k});
     log_lambda = vertcat(c.log10_lambda_1);
     weights = vertcat(c.joint_probability_1);
     center = sum(weights.*log_lambda);
@@ -143,21 +161,30 @@ result = struct('families_1', {opts.families_1}, 'curves_1', {curves}, ...
     'family_resolved_1', resolved, 'pooled_resolved_1', all(resolved(:)), ...
     'selected_family_index_1', chosen, ...
     'selected_family_1', opts.families_1{chosen}, ...
-    'selected_1', {selected}, 'options_1', opts);
+    'selected_1', {selected}, 'options_1', opts, ...
+    'factorization_1', struct('families_1', {opts.families_1}, ...
+    'length_grid_decades', opts.length_grid_decades, 'entries', {entries}));
 end
 
-function c = integrate(a, b, l, opts)
-[~, r] = qr(full(l), 0);
-if rcond(r) <= eps, fail('Prior', 'Require a proper full-rank prior.'); end
-[u, s, ~] = svd(full(a/r), 'econ');
+function [c, factor] = integrate(a, b, l, opts, factor)
+% Evidence curve of one scan, family and length from the factorization
 m = size(a, 1);
 k = min(size(a));
-s = diag(s(1:k, 1:k));
-u = u(:, 1:k);
+if isempty(factor)
+    [s, u, proper] = prior_singular_system(a, l);
+    if ~proper, fail('Prior', 'Require a proper full-rank prior.'); end
+    factor = struct('s', s, 'u', u, ...
+        'reference', norm(a, 'fro')/norm(l, 'fro'), ...
+        'fingerprint_1', fingerprint(a, l));
+elseif ~isequal(factor.fingerprint_1, fingerprint(a, l))
+    fail('Factorization', 'The factorization belongs to a different kernel or prior.');
+end
+s = factor.s;
+u = factor.u;
 y = u'*b;
 q = norm(b-u*y)^2;
 if k == m, q = 0; end
-reference = norm(a, 'fro')/norm(l, 'fro');
+reference = factor.reference;
 z = log10(reference)+log10(opts.lambda_ratio_1(:));
 step = max(diff(z));
 widen = [0, 0];
@@ -309,6 +336,38 @@ if isnumeric(grid) && ~isscalar(grid)
 end
 end
 
+function value = fingerprint(a, l)
+% SHA-256 of the complete kernel and prior, dimensions and sparse indices...
+    % ...included, so any changed entry is detected
+digest = java.security.MessageDigest.getInstance('SHA-256');
+digest.update(typecast(double([size(a), size(l), issparse(a), issparse(l)]), 'int8'));
+for m = {a, l}
+    x = m{1};
+    if issparse(x)
+        [i, j, v] = find(x);
+        parts = {double(i(:)), double(j(:)), double(v(:))+0};
+    else
+        parts = {double(x(:))+0};
+    end
+    for k = 1:numel(parts)
+        digest.update(typecast(parts{k}.', 'int8'));
+    end
+end
+value = reshape(typecast(digest.digest(), 'uint8'), 1, []);
+end
+
+function check_factorization(f, opts, ns)
+% An earlier factorization must match the scans, families and lengths
+if isempty(f), return; end
+if ~isstruct(f) || ~isscalar(f) || ...
+        ~all(isfield(f, {'families_1', 'length_grid_decades', 'entries'})) || ...
+        ~isequal(f.families_1, opts.families_1) || ...
+        ~isequal(f.length_grid_decades, opts.length_grid_decades) || ...
+        ~isequal(size(f.entries), [ns, numel(opts.families_1)])
+    fail('Factorization', 'The factorization does not match the scans, families and lengths.');
+end
+end
+
 function opts = options(opts, grid)
 if ~isstruct(opts) || ~isscalar(opts)
     fail('Options', 'Use scalar options.');
@@ -323,7 +382,7 @@ defaults = struct('families_1', {families}, ...
     'length_grid_decades', linspace(0.05, 1, 20), ...
     'lambda_ratio_1', logspace(-8, 3, 111), 'max_widen_count', 6, ...
     'max_refine_count', 6, 'posterior_tol_1', 0.01, ...
-    'width_flag_decades', 0.5);
+    'width_flag_decades', 0.5, 'factorization_1', []);
 keys = fieldnames(opts);
 if any(~ismember(keys, fieldnames(defaults)))
     fail('Options', 'Unknown regularization option.');

@@ -4,7 +4,10 @@ function obs = OBSERVATION(scan, cfg, correction)
 %
 % Inputs:
 %     scan: One reader scan, optionally carrying campaign dilution metadata
-%     cfg: Resolved per-scan configuration from LOAD_MAIN_INV_CONFIG
+%     cfg: Resolved per-scan configuration from LOAD_MAIN_INV_CONFIG....
+%         ...observation.dead_time_unit microsecond sets the live time of...
+%         ...each raw bin to the bin time less its dead time, and the bin...
+%         ...volume to flow times live time over dilution
 %     correction: AAC route B factors beta_ideal_ratio, beta_nonideal_ratio,
 %         ...software_efficiency_ratio, counting_efficiency_ratio and...
 %         ...tube_penetration_ratio, derived by the classifier model
@@ -13,11 +16,14 @@ function obs = OBSERVATION(scan, cfg, correction)
 % Outputs:
 %     obs: Labeled values, exposure and route restrictions. AAC route A...
 %         ...variants retain both row operations when unresolved. Raw...
-%         ...database counts use provisional nominal exposure only
+%         ...database counts use provisional nominal exposure only until...
+%         ...the dead-time unit is declared. Route B SMPS exports carry...
+%         ...representation export
 % ----------------------------------------------------------------------- %
 % Method: Kiasadegh et al. (2026, Sec. 3.3, p. 703); Wiedensohler et al....
 %     ...(2012, Appendix A5.1); Sipkens et al. (2020, part I, Eq. 23);...
-%     ...Johnson et al. (2018, Eqs. 9-11); AAC manual (2023, Sec. 2.3.4).
+%     ...Johnson et al. (2018, Eqs. 9-11); AAC manual (2023, Sec. 2.3.4);...
+%     ...SMPS 3789 counter manual, live-time correction (p. 5-2).
 
 if nargin < 3, correction = struct(); end
 if isfield(scan, 'dilution_applied') && scan.dilution_applied
@@ -156,20 +162,48 @@ elseif strcmp(route, 'A')
     flow = positive(cfg.scan.counting_flow_lpm, 'recorded counting flow');
     r = cfg.reading(strcmp({cfg.reading.path}, 'scan.counting_flow_lpm'));
     obs.counting_flow_source = r.source;
-    volume = repmat(flow * 1000/60 * dt / factor, size(counts));
+    live_s = repmat(dt, size(counts));
+    obs.dead_time = scan.dead_time;
+    obs.provisional = true;
+    unit = 'unknown';
+    if isfield(cfg.observation, 'dead_time_unit')
+        unit = cfg.observation.dead_time_unit;
+    end
+    if strcmp(unit, 'microsecond')
+        % Live time is the bin time less the recorded dead time (s)
+        d = scan.dead_time.values(:);
+        if numel(d) ~= numel(counts) || any(~isfinite(d) | d < 0)
+            fail('DeadTime', 'Require one nonnegative dead time per bin.');
+        end
+        if any(d*1e-6 >= dt)
+            fail('DeadTimeRange', ...
+                'A dead time at or above the bin time leaves no live time.');
+        end
+        live_s = dt - d*1e-6;
+        obs.dead_time.unit = 'microsecond';
+        obs.dead_time.used_in_exposure = true;
+        obs.provisional = false;
+        obs.flags = obs.flags(~startsWith(obs.flags, 'Provisional exposure'));
+    elseif ~strcmp(unit, 'unknown')
+        fail('DeadTimeUnit', 'Expected unknown or microsecond.');
+    end
+    volume = flow * 1000/60 * live_s / factor;
     obs.values = counts;
     obs.quantity = 'raw counts';
     obs.unit = 'counts';
     obs.sample_volume_cm3 = volume;
+    obs.live_time_s = live_s;
     obs.raw_concentration_cm3_inv = counts ./ volume;
-    obs.dead_time = scan.dead_time;
-    obs.provisional = true;
     obs.time_s = scan.channels.time_s;
     obs.bin_time_s = dt;
     obs.charge_components = true;
     obs.allowed_consumers = {'KERNEL_1D', 'KERNEL_2D', 'PEAK_FIT'};
     obs.exposure_reason = ...
         'Nominal bin exposure; no dead-time or coincidence correction inferred.';
+    if ~obs.provisional
+        obs.exposure_reason = ...
+            'Live time of each bin is the bin time less its recorded dead time.';
+    end
     obs.classifier_time_s = obs.time_s + dt/2 - ...
         scan.data.scan.delay_s - scan.data.scan.delay_adjustment_s;
     up = positive(scan.data.scan.up_time_s, 'up-scan time');
@@ -225,6 +259,7 @@ else
     obs.diameter_nm = scan.channels.diameter_nm;
     obs.quantity = 'dN/dlog10Dm';
     obs.unit = 'cm^-3';
+    obs.representation = 'export';
     obs.mcc_on = data.mcc_on;
     obs.dlc_on = data.dlc_on;
     obs.charge_components = ~data.mcc_on;

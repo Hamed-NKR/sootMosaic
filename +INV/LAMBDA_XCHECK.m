@@ -1,4 +1,4 @@
-function result = LAMBDA_XCHECK(a, b, l, lambda_cm3)
+function result = LAMBDA_XCHECK(a, b, l, lambda_cm3, factor)
 % "LAMBDA_XCHECK" evaluates three regularization checks on a supplied grid.
 % ----------------------------------------------------------------------- %
 %
@@ -6,6 +6,9 @@ function result = LAMBDA_XCHECK(a, b, l, lambda_cm3)
 %     a, b: Kernel and column observation whitened using OBS_VARIANCE
 %     l: Full-column-rank dimensionless prior operator (-)
 %     lambda_cm3: Positive increasing penalty scales, at least 3 (cm^3)
+%     factor: Optional singular system of a/r, the fields s and u, with r...
+%         ...from the QR factorization of l, as kept by BAYESF. It replaces...
+%         ...the decomposition of the same kernel and prior
 % Outputs:
 %     result: Grid, residual, prior, GCV and signed curvature curves;...
 %         ...selected scales (cm^3), with NaN for an undefined choice
@@ -30,14 +33,21 @@ if ~isnumeric(a) || ~isreal(a) || ~ismatrix(a) || isempty(a) || ...
         'Require compatible finite arrays and an increasing scale grid.');
 end
 a = double(a); b = double(b); l = double(l);
-[~, r] = qr(full(l), 0);
-if rcond(r) <= eps
-    error('sootMosaic:LAMBDA_XCHECK:Prior', 'Require a proper prior.');
-end
-[u, s, ~] = svd(full(a/r), 'econ');
 k = min(size(a));
-s = diag(s(1:k, 1:k));
-u = u(:, 1:k);
+if nargin >= 5
+    if ~isstruct(factor) || ~all(isfield(factor, {'s', 'u'})) || ...
+            numel(factor.s) ~= k || ~isequal(size(factor.u), [size(a, 1), k])
+        error('sootMosaic:LAMBDA_XCHECK:Input', ...
+            'The singular system does not match the kernel.');
+    end
+    s = factor.s(:);
+    u = factor.u;
+else
+    [s, u, proper] = prior_singular_system(a, l);
+    if ~proper
+        error('sootMosaic:LAMBDA_XCHECK:Prior', 'Require a proper prior.');
+    end
+end
 y = u'*b;
 orthogonal = norm(b-u*y)^2;
 if k == size(a, 1), orthogonal = 0; end

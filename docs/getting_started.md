@@ -154,6 +154,8 @@ registries accept `extends`, with parent files relative to the overlay.
 | Object arrays with unique IDs | Merge entries by ID |
 
 `config/sources/sources.local.json` overlays the sources registry.
+`SOOTMOSAIC_SOURCES_LOCAL` names another overlay file, and Git ignores
+`config/sources/sources.local*.json`.
 The shared reader warns on unknown dictionary keys. `struct('Strict', true)`
 turns those warnings into errors when passed to `UTILS.CONFIG_READ` or as
 the fourth argument of `UTILS.MODEL_PROFILE`. Task readers check required fields.
@@ -295,14 +297,14 @@ route B corrections, repeat pooling, and charge-model selection.
 
 ## Checking the install
 
-Run all 38 QA functions. A pass prints one `PASS TEST_...`
+Run all 45 QA functions. A pass prints one `PASS TEST_...`
 line per file, with all returned `pass` flags true. These checks use synthetic
 inputs or source inspection. Expected-warning cases can print warnings.
 
 ```matlab
 warning('on', 'all')
 checks = dir(fullfile('+QA', 'TEST_*.m'));
-assert(numel(checks) == 38)
+assert(numel(checks) == 45)
 for k = 1:numel(checks)
     [~, name] = fileparts(checks(k).name);
     report = feval(['QA.' name]);

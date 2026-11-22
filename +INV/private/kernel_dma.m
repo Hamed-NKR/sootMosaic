@@ -11,6 +11,7 @@ function [k, info] = kernel_dma(dm, voltage, cfg, draw, caller)
 %     140, 105484, doi:10.1016/j.jaerosci.2019.105484.
 % Modified 18 Nov 2026: shared accumulation with existing physical calls,...
 %     ...recorded polarity, charge tails, external paths and loss diagnostics.
+% Modified 21 Nov 2026: DMA sizing scale and the draw passed to CPC_EFF.
 % The complete GPL-3 text is supplied in the repository LICENSE file.
 require_recorded(cfg, {'scan.neutralizer_on', 'scan.particle_polarity'}, caller);
 if ~isequal(cfg.scan.neutralizer_on, true) || ...
@@ -41,7 +42,11 @@ if strcmp(cfg.scan.particle_polarity, 'negative'), sign_value = -1; end
 if any(sign(charges) ~= sign_value) || any(~isfinite(f(:)))
     error(['sootMosaic:' caller ':Charge'], 'Charge states must match the recorded polarity.');
 end
-z1 = params.constants.e_c*cc./(3*pi*mu*dm);
+% The DMA classifies dm_c = dm/dma_sizing_scale_1 at the voltage of dm
+dm_c = dm/draw.dma_sizing_scale_1;
+cc_c = cc;
+if draw.dma_sizing_scale_1 ~= 1, [~, ~, cc_c] = INV.GAS(t, p, dm_c, cfg); end
+z1 = params.constants.e_c*cc_c./(3*pi*mu*dm_c);
 k = zeros(numel(voltage), numel(dm));
 for j = 1:numel(charges)
     for i = 1:numel(voltage)
@@ -81,7 +86,7 @@ for j = 1:numel(tubes)
     loss = loss.*INV.PENETRATION(dm, t, p, tube.flow_lpm, cfg, ...
         'tube', tube.length_m*draw.penetration_length_scale_1);
 end
-[eta, cpc_info] = INV.CPC_EFF(dm, cfg);
+[eta, cpc_info] = INV.CPC_EFF(dm, cfg, draw);
 if draw.cpc_scale_1 < 1-cpc_info.unity_margin_ratio
     error(['sootMosaic:' caller ':EfficiencyDraw'], 'Efficiency draw exceeds the sourced deficit.');
 end

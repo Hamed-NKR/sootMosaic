@@ -354,8 +354,6 @@ end
             'CatenaDataRecord', 'isValid', 'InvalidNumber';
             'CatenaDataRecord', 'timestamp', 'Timestamp';
             'CatenaDataRecord', 'hvPolarity', 'MissingField';
-            'CatenaDataRecord', 'countsData', 'UndocumentedBlob';
-            'CatenaDataRecord', 'deadTimeData', 'UndocumentedBlob';
             'CatenaHeaderRecord', 'refGasTemperature', 'InvalidNumber';
             'CatenaDeviceRecord', 'parentId', 'InvalidNumber'};
         for j = 1:size(required_nulls, 1)
@@ -374,7 +372,11 @@ end
         exec(db, 'UPDATE CatenaDataRecord SET countsData = X''312C332C352C37'' WHERE id=1');
         expect(@() INV.READ_SMPS_DB(path, dbcfg), 'READ_SMPS_DB:UndocumentedBlob');
         exec(db, 'UPDATE CatenaDataRecord SET countsData = ''1,2'' WHERE id=1');
-        expect(@() INV.READ_SMPS_DB(path, dbcfg), 'READ_SMPS_DB:BinCount');
+        short = INV.READ_SMPS_DB(path, dbcfg);
+        check(isscalar(short.scans) && numel(short.excluded) == 2);
+        x6 = short.excluded(startsWith({short.excluded.reason}, 'X6'));
+        check(isscalar(x6) && x6.counts_length == 2 && x6.dead_length == 4);
+        check(x6.expected_length == 4);
         exec(db, 'UPDATE CatenaDataRecord SET countsData = ''1,3,5,7'', tUp=90 WHERE id=1');
         expect(@() INV.READ_SMPS_DB(path, dbcfg), 'READ_SMPS_DB:UndocumentedBinLayout');
         exec(db, 'ALTER TABLE CatenaDataRecord RENAME COLUMN sheathFlow TO missingFlow');

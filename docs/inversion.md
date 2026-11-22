@@ -113,6 +113,53 @@ Pass weighted kernels, observations, and grids to `INV.BAYESF` for scans of one
 instrument mode. `INV.LOGDET` computes log determinants.
 `INV.LAMBDA_XCHECK` supplies comparison scales.
 
+### Group rows, stream blocks and draw per observation
+
+`INV.KERNEL_1D` and `INV.KERNEL_2D` take an optional `opts` structure.
+
+| Option | Effect |
+| --- | --- |
+| `row_groups` | Cell of bin index vectors. Each output row is the sum of the exposure-weighted bin rows of one group |
+| `row_block_bins` | Bins per streamed block, which bounds the scan-response operator to the recent history |
+| `coordinates` | `KERNEL_2D` and `INV.GRID_RULE`, `da_dm` (default) or `rho_dm` for a grid in effective density and mobility diameter |
+
+`INV.KERNEL_2D` accepts one draw for all observations or a structure array with
+one draw per observation. `charge_model`, `charge_e` and `diffusing_1` must be
+equal in all elements.
+The draw fields `aac_temperature_offset_k`, `aac_pressure_scale_1`,
+`aac_transmission_scale_1`, `dma_sizing_scale_1`, `amplitude_scale_1` and
+`cpc_diameter_scale_1` extend the flow and sizing multipliers.
+`INV.KERNEL_2D` compares the AAC setpoint with the recorded speed only when a
+speed is recorded.
+
+`INV.GRID_RULE` takes a cell of observations and configurations and returns the
+union of their supports. For a 2D grid, `info.mask` is a function of a full
+grid that gives the cells inside the density bounds. `INV.GRID_CONVERGE` takes
+`opts.mask`, `opts.coordinates` and a fixed `opts.comparison` vector.
+
+### Fit an export in export space
+
+`INV.PEAK_FIT` fits an MCC-off SMPS export through the reduction order of the
+instrument software when `options.reduction_model` is given.
+
+| Field | Content |
+| --- | --- |
+| `dead_time_factor_1` | Dead-time factor of each acquisition bin |
+| `channel_map_1` | Channels by bins matrix of fractional bin splitting |
+| `channel_factor_cm3_inv_per_count` | Channel factor that converts counts to the export units, without the export dilution |
+| `count_variance_counts2` | Optional function of the fitted bin counts that returns the bin variances |
+
+The model is E[y] = f D R C A x with f the campaign dilution ratio.
+The channel covariance follows from the bin variances through the same chain.
+The observation must carry `representation` equal to `export`, and
+`options.raw_observation` supplies the kernel rows of the acquisition bins.
+
+### Reuse a factorization
+
+`INV.BAYESF` returns `factorization_1`. Pass it as `opts.factorization_1` in a later call with the
+same weighted kernels, families and lengths to skip the factorizations. A kernel that
+differs from the factored one is refused.
+
 ### Fit peaks and calculate moments
 
 Pass scan observations and a resolved configuration to `INV.PEAK_FIT`.
@@ -144,7 +191,7 @@ Each file is under `+INV/`. Function help gives the arguments and units.
 | `READ_SMPS_DB.m` | Raw SMPS database records and CSV imports |
 | `READ_AAC.m` | SASS and AACS scans with recorded row conditions |
 | `SELECT_SCANS.m` | Campaign scan selection, exclusions, and dilution records |
-| `OBSERVATION.m` | Route-specific observations and dilution conversion |
+| `OBSERVATION.m` | Route-specific observations, dilution conversion and live-time exposure |
 | `POOL_SCANS.m` | Repeat summaries on common diameter bins |
 
 ### Instrument physics

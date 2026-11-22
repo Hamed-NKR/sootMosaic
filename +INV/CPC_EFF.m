@@ -1,15 +1,19 @@
-function [eta, info] = CPC_EFF(dm_m, cfg)
+function [eta, info] = CPC_EFF(dm_m, cfg, draw)
 % "CPC_EFF" supplies unity efficiency within a sourced mobility bound.
 % ----------------------------------------------------------------------- %
 % Inputs:
 %     dm_m: Mobility diameters, any shape (m)
 %     cfg: Resolved configuration with cpc.unity_bound_min_diameter_nm,
 %         unity_bound_max_deficit (-) and unity_bound_citation (text)
+%     draw: Optional scalar kernel draw. The unity model does not read it
 % Outputs:
 %     eta: Unity with the shape of dm_m (-)
 %     info: Efficiency deficit bound, citation and lower diameter (m)
 % Method: Johnson et al. (2018, Eq. 8), unity only inside a cited bound.
 
+if nargin >= 3 && ~(isstruct(draw) && isscalar(draw))
+    fail('InvalidDraw', 'The kernel draw must be a scalar structure.');
+end
 try
     cpc = cfg.si.cpc;
     start = cpc.unity_bound_min_diameter_nm;

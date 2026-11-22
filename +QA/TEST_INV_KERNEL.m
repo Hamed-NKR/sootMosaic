@@ -540,8 +540,11 @@ end
         c = cfg;
         c.si.scan.aac_speed_rad_s = [];
         g2 = INV.Grid({[50, 100], [50, 100]});
-        expect(@() INV.KERNEL_2D(g2, {o}, {c}, {imp}, draw), ...
+        expect(@() INV.AAC_SETPOINT(c, 'synthetic step'), ...
             'sootMosaic:AAC_SETPOINT:MissingInput');
+        % Without a recorded speed the kernel uses the recorded setpoint only
+        near(INV.KERNEL_2D(g2, {o}, {c}, {imp}, draw), ...
+            INV.KERNEL_2D(g2, {o}, {cfg}, {imp}, draw), 0);
         [~, setpoint] = INV.AAC_SETPOINT(cfg, 'synthetic recorded step');
         near(setpoint, 100e-9, 1e-20);
         % Checking recorded consistency independently of the sheath-flow draw

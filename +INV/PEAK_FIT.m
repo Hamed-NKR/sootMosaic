@@ -23,6 +23,18 @@ function result = PEAK_FIT(obs, grid, cfg, impactor, options)
 %     options: evidence_inversion takes one selected_1 entry of BAYESF for...
 %         ...this route A scan on this grid (map_cm3_inv, lambda_cm3,...
 %         ...resolved_1), computed by the caller with the full kernel
+%     options: reduction_model fits an MCC-off SMPS export in export space....
+%         ...It holds dead_time_factor_1 (C, one value per acquisition bin),...
+%         ...channel_map_1 (R, channels by bins, fractional splitting) and...
+%         ...channel_factor_cm3_inv_per_count (D, one value per channel,...
+%         ...without the export dilution). The model is E[y] = f D R C A x...
+%         ...with f the campaign dilution ratio of the observation and A the...
+%         ...raw-count kernel of raw_observation, which is required. The...
+%         ...covariance is f^2 D R C S C' R' D' with S diagonal, S = max(mu,...
+%         ...variance.floor_counts) unless count_variance_counts2 is given,...
+%         ...a function of the fitted bin counts that returns the bin...
+%         ...variances (counts^2). The observation must carry the export...
+%         ...representation
 % Outputs:
 %     result: One-population CMD and GSD, conditional intervals, observed...
 %         ...and model window GM, evidence-inversion CMD check, whole-grid...
@@ -33,7 +45,9 @@ function result = PEAK_FIT(obs, grid, cfg, impactor, options)
 % Method: Kiasadegh et al. (2026, Sec. 3.3, Eqs. 25-31), lognormal peak;
 %     ...Sipkens et al. (2020, part I, Eqs. 23 and 28; part II, Eq. 26),
 %     ...forward response and Gaussian information; Sipkens et al. (2023,
-%     ...Eqs. 5-6), observation variance. Poisson fitting, the population
+%     ...Eqs. 5-6), observation variance; SMPS software manual (2019,
+%     ...version 11, pp. 4-4, 4-12 and A-1) for the export-space reduction
+%     ...order. Poisson fitting, the population
 %     ...test, window GM and tail reporting follow
 %     ...config/main_inv/DEFAULTS.md, sections 10 and 11.
 % The profile check flags endpoint differences above 10 percent of the
@@ -48,7 +62,8 @@ allowed = {'kernel_draw', 'raw_observation', 'variance_function', ...
     'mass_kg', 'software_mode_nm', 'impactor_d50_nm', ...
     'reduction_validated_1', 'charge_setting_known_1', ...
     'profile_check_1', 'bootstrap_max_count', 'raw_counts_count', ...
-    'distribution_covariance_cm6_inv', 'evidence_inversion'};
+    'distribution_covariance_cm6_inv', 'evidence_inversion', ...
+    'reduction_model'};
 if ~isstruct(options) || ~isscalar(options) || ...
         any(~ismember(fieldnames(options), allowed))
     fail('Options', 'Unknown peak option.');
@@ -62,8 +77,19 @@ window = [cfg.scan.window_min_nm, cfg.scan.window_max_nm];
 context = struct('a', a, 'edges', log(grid.nodes{1}(:)), ...
     'width_min', cfg.peak_fit.first_width_min, 'kind', kind, ...
     'variance', ones(size(y)), 'y', y, 'whitener', []);
-v1 = variance_result(raw, cfg, options, [], kind);
-context.variance = variance_vector(v1, kind, numel(y));
+exported = ~isempty(meta.covariance_function);
+if exported
+    v1 = struct('n_scans', 1, 'source', 'export-space count covariance');
+    % Starting from the unweighted fit, then weighting with its counts
+    start = solve(context, 1, []);
+    if ~start.converged_1
+        fail('Convergence', 'The unweighted export fit did not converge.');
+    end
+    context.whitener = export_whitener(meta, start.latent_cm3_inv);
+else
+    v1 = variance_result(raw, cfg, options, [], kind);
+    context.variance = variance_vector(v1, kind, numel(y));
+end
 if ~isempty(meta.reduction_cm3_inv_count_inv)
     context.variance = max(context.variance, ...
         meta.reduction_cm3_inv_count_inv.^2);
@@ -85,7 +111,9 @@ if isfield(options, 'distribution_covariance_cm6_inv')
     if flag ~= 0, fail('Covariance', 'Require positive covariance.'); end
     context.whitener = factor\eye(numel(y));
 end
-one = solve(context, 1, []);
+warm = [];
+if exported, warm = start.parameter; end
+one = solve(context, 1, warm);
 if ~one.converged_1
     fail('Convergence', 'The one-population fit did not converge.');
 end
@@ -100,7 +128,12 @@ v2 = v1;
 if strcmp(kind, 'poisson')
     v2 = variance_result(raw, cfg, options, first_weighted.expected, kind);
 end
-weighted_context.variance = variance_vector(v2, kind, numel(y));
+if exported
+    weighted_context.whitener = ...
+        export_whitener(meta, first_weighted.latent_cm3_inv);
+else
+    weighted_context.variance = variance_vector(v2, kind, numel(y));
+end
 if ~isempty(meta.reduction_cm3_inv_count_inv)
     weighted_context.variance = max(weighted_context.variance, ...
         meta.reduction_cm3_inv_count_inv.^2);
@@ -240,7 +273,7 @@ draw = get_option(opt, 'kernel_draw', struct());
 y = o.values(:);
 raw = o;
 meta = struct('kind', '', 'kernel', [], 'reduction_cm3_inv_count_inv', [], ...
-    'tail_allowed_1', false);
+    'tail_allowed_1', false, 'covariance_function', [], 'raw_kernel', []);
 if strcmp(o.route, 'A') && ~o.reduced
     if strcmp(o.quantity, 'raw concentration') && strcmp(o.unit, 'cm^-3')
         if ~isfield(opt, 'raw_counts_count') || ...
@@ -270,8 +303,16 @@ elseif strcmp(o.route, 'B') && o.reduced && ...
         strcmp(o.quantity, 'dN/dlog10Dm') && strcmp(o.unit, 'cm^-3') && ...
         isfield(o, 'mcc_on') && islogical(o.mcc_on) && isscalar(o.mcc_on)
     kind = 'gaussian';
+    if o.mcc_on && isfield(opt, 'reduction_model')
+        fail('MCC', 'The export-space model fits MCC-off exports only.');
+    end
     if o.mcc_on
         a = distribution_rows(o, g);
+    elseif isfield(opt, 'reduction_model')
+        [a, meta, raw] = export_space(o, g, c, imp, opt, meta);
+        meta.tail_allowed_1 = ...
+            isequal(get_option(opt, 'reduction_validated_1', false), true) && ...
+            isequal(get_option(opt, 'charge_setting_known_1', false), true);
     else
         if ~isfield(opt, 'raw_observation')
             fail('Reduction', 'MCC-off requires a raw-response observation.');
@@ -303,6 +344,77 @@ else
     fail('Route', 'Unsupported correction state or observation quantity.');
 end
 meta.kind = kind;
+end
+
+function [a, meta, raw] = export_space(o, g, c, imp, opt, meta)
+% Rows of E[y] = f D R C A x for an MCC-off export of one scan
+if ~isfield(o, 'representation') || ~strcmp(o.representation, 'export')
+    fail('Representation', ...
+        'The export-space model reads the export representation of the observation.');
+end
+if ~isfield(opt, 'raw_observation')
+    fail('Reduction', 'The export-space model requires the raw-response observation.');
+end
+m = opt.reduction_model;
+needed = {'dead_time_factor_1', 'channel_map_1', ...
+    'channel_factor_cm3_inv_per_count'};
+if ~isstruct(m) || ~isscalar(m) || ~all(isfield(m, needed))
+    fail('Reduction', ['The reduction model needs ' strjoin(needed, ', ') '.']);
+end
+raw = opt.raw_observation;
+[araw, meta.kernel] = INV.KERNEL_1D(g, raw, c, imp, ...
+    get_option(opt, 'kernel_draw', struct()));
+nb = size(araw, 1);
+nc = numel(o.values);
+dead = m.dead_time_factor_1(:);
+map = m.channel_map_1;
+factor = m.channel_factor_cm3_inv_per_count(:);
+if numel(dead) ~= nb || ~isequal(size(map), [nc, nb]) || numel(factor) ~= nc || ...
+        any(~isfinite(dead) | dead <= 0) || any(~isfinite(factor) | factor < 0) || ...
+        any(~isfinite(nonzeros(map))) || any(nonzeros(map) < 0) || ...
+        any(sum(map, 2) <= 0)
+    fail('Reduction', ...
+        'Require positive dead-time factors and one nonnegative map row for each channel.');
+end
+dilution = o.dilution_factor_ratio;
+if ~isscalar(dilution) || ~isfinite(dilution) || dilution <= 0
+    fail('Reduction', 'Require a positive campaign dilution ratio.');
+end
+operator = dilution*spdiags(factor, 0, nc, nc)*sparse(map)* ...
+    spdiags(dead, 0, nb, nb);
+a = operator*araw;
+floor_counts = c.variance.floor_counts;
+count_variance = @(mu) max(mu, floor_counts);
+if isfield(m, 'count_variance_counts2')
+    count_variance = m.count_variance_counts2;
+    if ~isa(count_variance, 'function_handle')
+        fail('Reduction', 'count_variance_counts2 must be a function handle.');
+    end
+end
+meta.covariance_function = @(x) export_covariance(operator, count_variance, ...
+    araw*x);
+meta.raw_kernel = araw;
+end
+
+function s = export_covariance(operator, count_variance, mu)
+% Channel covariance of the export, operator S operator' with S diagonal
+v = count_variance(max(mu(:), 0));
+if ~isnumeric(v) || ~isreal(v) || numel(v) ~= numel(mu) || ...
+        any(~isfinite(v(:)) | v(:) <= 0)
+    fail('Reduction', 'Require a positive finite count variance for every bin.');
+end
+s = full(operator*spdiags(v(:), 0, numel(v), numel(v))*operator');
+s = (s+s')/2;
+end
+
+function w = export_whitener(meta, x)
+% Inverse Cholesky factor of the export covariance at the latent solution
+s = meta.covariance_function(x);
+[factor, flag] = chol(s, 'lower');
+if flag ~= 0
+    fail('Covariance', 'The export covariance must be positive definite.');
+end
+w = factor\eye(size(s, 1));
 end
 
 function a = distribution_rows(o, g)
