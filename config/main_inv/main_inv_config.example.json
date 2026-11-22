@@ -12,7 +12,8 @@
     "aac_dir": "",
     "database": "",
     "database_reader": "sqlite",
-    "csv_fallback_dir": ""
+    "csv_fallback_dir": "",
+    "record_ids": []
   },
   "outputs": {
     "root": "",
@@ -83,6 +84,7 @@
     "units": "",
     "weight": "",
     "timestamp": "",
+    "cpc_detector_mode": null,
     "condition": "",
     "group": "",
     "mcc_on": [],
@@ -272,7 +274,8 @@
     "route": "auto",
     "route_a_analysis": "peak_fit_raw_concentration",
     "mcc_off_charge_components": true,
-    "route_cross_check": true
+    "route_cross_check": true,
+    "dead_time_unit": "unknown"
   },
   "peak_fit": {
     "components": "latent_population",

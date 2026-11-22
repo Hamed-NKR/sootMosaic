@@ -12,8 +12,22 @@ empty in the example and are set in a local overlay. Time stamps are compared
 in UTC, the time base of the instrument database, and `campaigns.time_zone`
 holds the local zone of the campaign records. The database reader defaults to
 SQLite, which reads the database file directly, with CSV exports of the same
-tables as the fallback. `outputs.source_id` is the sources registry entry read
-by the validation stage. Every output carries a SHA-256 sidecar, so a changed
+tables as the fallback. `inputs.record_ids` is empty, which reads every
+record, and otherwise lists the record ids to read. A record with an empty,
+short or unequal count list is not read as a scan. It is listed as excluded
+with reason X6 and keeps its array lengths, partial arrays and header fields,
+since an incomplete record still carries the acquisition settings of its scan.
+One trailing separator in a count list is accepted. `scan.cpc_detector_mode`
+holds the detector mode text of the run header, else the campaign
+record or the configuration, and stays empty when none gives it. The text is
+kept exactly as recorded. `outputs.source_id` is the
+sources registry entry read by the validation stage. The entry
+`inv_effective_density` has its own file and cache path. The entry
+`legacy_effective_density_2025` keeps the earlier compiled file and cache for
+comparison and is read only when named. The environment variable
+`SOOTMOSAIC_SOURCES_LOCAL` selects the registry overlay file, which
+otherwise is `sources.local.json` beside the registry. Every output carries a
+SHA-256 sidecar, so a changed
 file is detected when it is read again. `rng_seed` fixes the random draws of
 the bootstrap and Monte Carlo steps, so a rerun reproduces the result. The
 profile `current` supplies the gas, slip and constant models of the INV stage.
@@ -86,6 +100,15 @@ step response and never on measured data, so the check cannot be tuned to the
 scans it tests. Both keys are empty in the example, and strict loading refuses
 them until they are set.
 
+The forward kernels can sum the rows of consecutive bins into analysis rows,
+A_g = sum_i V_i H_i K, with the exposure weighting applied to each bin before
+the sum. They can also stream the rows in blocks of bins. The operator of a
+block keeps the source cells that end less than 40 mixing times before its
+first bin, so the discarded response is below exp(-40), about 4e-18, of a
+row, far under the 1e-8 row-sum check. A block of 1000 bins at the 20 ms
+counting interval spans 20 s, so its operator holds about 20 s plus 40 mixing
+times of source cells whatever the scan length.
+
 ## 6. Calibration factor k(dm)
 
 The project default is k(dm) = 1.27 - 3.598 dm^-0.8376, with dm in nm. The
@@ -121,7 +144,14 @@ standard deviations and their standard deviations by less than
 `grid.sd_rel_tol` (10 percent). A quarter of a standard deviation is small
 against a 95 percent interval, which spans about four standard deviations.
 The 2D grid starts at 12 points per decade, because its cell count grows with
-the square of the resolution. The extent test widens the upper end by
+the square of the resolution. A grid in effective density and mobility
+diameter, used for the direct 2D variant of Sipkens and Corbin (2025,
+Eqs. 27 and 28), is a rectangle in log10 density and log10 mobility diameter
+with the same resolution and the density bounds of this section. Its support
+mask keeps the cells whose aerodynamic diameter at the AAC state lies inside
+the AAC extent of at least one scan, since other cells have no kernel
+response. Several scans give the union of their mobility supports on one
+lattice and the union of their AAC extents. The extent test widens the upper end by
 `grid.extent_step_decades` (0.15 decades, a factor of about 1.4 in diameter)
 and the lower end by one cell. Sipkens et al. (2020, part I, p. 17) found
 Tikhonov results insensitive to the bin count above about 35 bins per
@@ -181,6 +211,13 @@ The unweighted fit is the sensitivity run.
 
 `observation.route` set to `auto` uses route A where database counts exist
 and route B otherwise, since raw counts carry their own Poisson variance.
+`observation.dead_time_unit` is `unknown` by default. Raw bins then keep the
+nominal exposure and the observation stays provisional. The value
+`microsecond` reads the dead time of each bin in microseconds. The live time
+of a bin is the bin time less its dead time (SMPS 3789 manual, p. 5-2), and the
+sample volume is the counting flow times the live time over the dilution. A
+dead time at or above the bin time is refused. Acquisition timing stays at the
+recorded bin time.
 Route B exports without multiple-charge correction are fitted with their
 charge components, and campaigns with both routes compare them.
 

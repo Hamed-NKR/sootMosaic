@@ -1,8 +1,18 @@
-function [voltage, h, volume, info] = kernel_rows(obs, cfg, draw, caller)
+function [voltage, h, volume, info, plan] = kernel_rows(obs, cfg, draw, ...
+        caller, block_bins)
 % "kernel_rows" maps recorded voltage history to detector counting intervals.
+% ----------------------------------------------------------------------- %
+% Inputs:
+%     block_bins: Optional bins per streamed block, empty for one block
+% Outputs:
+%     h: Operator from source cells to bins, empty when blocks are streamed
+%     plan: Row blocks with the bins, source cell range and operator of each...
+%         ...block. Streamed blocks keep only the source cells within 40...
+%         ...mixing times before their first bin
 % ----------------------------------------------------------------------- %
 % Method: Chen et al. (2024, Eqs. 2 and 5, Table 2).
 % OBSERVATION voltage is delay-corrected; the forward history is not.
+if nargin < 5, block_bins = []; end
 if ~isstruct(obs) || ~isscalar(obs) || ~isfield(obs, 'reduced') || ...
         ~islogical(obs.reduced) || ~isscalar(obs.reduced) || ...
         obs.reduced || ~isfield(obs, 'route') || ~strcmp(obs.route, 'A') || ...
@@ -41,6 +51,9 @@ if ~cfg.scan_response.enabled
     end
     voltage = obs.voltage_v(:);
     h = speye(n);
+    plan = row_plan(n, block_bins, @(rows) {speye(numel(rows)), ...
+        [rows(1), rows(end)]});
+    if ~isempty(block_bins), h = []; end
 else
     if ~strcmp(cfg.scan_response.delay_reading, 'mean_travel_time')
         error(['sootMosaic:' caller ':DelayReading'], 'Require the mean-travel-time reading.');
@@ -114,9 +127,33 @@ else
     response = struct('source_edges_s', edges, ...
         'bin_start_s', obs.time_s(:), 'bin_end_s', obs.time_s(:)+obs.bin_time_s, ...
         'tp_s', tp, 'tau_s_s', draw.tau_s_s, 'initial_steady_1', true);
-    [h, r] = INV.SCAN_RESPONSE('operator', response);
-    if any(abs(r.row_sum_1-1) > 1e-8)
-        error(['sootMosaic:' caller ':History'], 'Voltage history does not cover the response.');
+    if isempty(block_bins)
+        [h, r] = INV.SCAN_RESPONSE('operator', response);
+        if any(abs(r.row_sum_1-1) > 1e-8)
+            error(['sootMosaic:' caller ':History'], 'Voltage history does not cover the response.');
+        end
+        plan = struct('blocks', struct('rows', (1:n).', ...
+            'columns', [1, size(h, 2)], 'h', h));
+    else
+        h = [];
+        response.history_window_s = 40*draw.tau_s_s;
+        starts = 1:block_bins:n;
+        blocks = repmat(struct('rows', [], 'columns', [], 'h', []), ...
+            numel(starts), 1);
+        for b = 1:numel(starts)
+            rows = (starts(b):min(n, starts(b)+block_bins-1)).';
+            part = response;
+            part.bin_start_s = response.bin_start_s(rows);
+            part.bin_end_s = response.bin_end_s(rows);
+            [hb, r] = INV.SCAN_RESPONSE('operator', part);
+            if any(abs(r.row_sum_1-1) > 1e-8)
+                error(['sootMosaic:' caller ':History'], ...
+                    'Voltage history does not cover the response.');
+            end
+            blocks(b) = struct('rows', rows, 'columns', r.column_range, ...
+                'h', hb(:, r.column_range(1):r.column_range(2)));
+        end
+        plan = struct('blocks', blocks);
     end
     info.tp_s = tp;
     info.source_edges_s = edges;
@@ -126,4 +163,17 @@ if ~isnumeric(voltage) || ~isreal(voltage) || ...
         any(~isfinite(voltage) | voltage <= 0)
     error(['sootMosaic:' caller ':Voltage'], 'Classifier voltages must be positive.');
 end
+end
+
+function plan = row_plan(n, block_bins, make)
+% Row blocks of one operator when the history is not streamed
+if isempty(block_bins), block_bins = n; end
+starts = 1:block_bins:n;
+blocks = repmat(struct('rows', [], 'columns', [], 'h', []), numel(starts), 1);
+for b = 1:numel(starts)
+    rows = (starts(b):min(n, starts(b)+block_bins-1)).';
+    part = make(rows);
+    blocks(b) = struct('rows', rows, 'columns', part{2}, 'h', part{1});
+end
+plan = struct('blocks', blocks);
 end

@@ -7,7 +7,12 @@ function [out, info] = SCAN_RESPONSE(action, s)
 %     s: Scalar structure. Times are seconds. operator uses source_edges_s,...
 %         ...bin_start_s, bin_end_s, tp_s, tau_s_s, initial_steady_1....
 %         ...Source values are constant within each source cell; an initial...
-%         ...steady history extends the first value to minus infinity.
+%         ...steady history extends the first value to minus infinity....
+%         ...history_window_s (optional, s) keeps only the source cells...
+%         ...that end less than this time before the first bin, which bounds...
+%         ...the operator of a block of bins. The result is sparse with...
+%         ...one column per source cell and info.column_range names the...
+%         ...cells that were computed
 %     s: travel uses time_s, tp_s and tau_s_s. step uses bin_start_s,...
 %         ...bin_end_s, step_time_s, tp_s and tau_s_s for a falling unit step.
 %     s: fit_step adds counts, volume_cm3, plateau_cm3_inv and initial_s...
@@ -46,24 +51,49 @@ switch action
         if any(b-tp > e(end)+64*eps(max(1, abs(e(end)))))
             fail('History', 'The source history ends before the counting response.');
         end
-        out = zeros(numel(a), numel(e)-1);
-        for j = 1:numel(e)-1
-            out(:, j) = (primitive(time_lag(b, tp, e(j)), tau) - ...
+        cells = numel(e)-1;
+        first = 1;
+        last = cells;
+        if isfield(s, 'history_window_s')
+            window = scalar(s, 'history_window_s', true);
+            % Dropping source cells that end earlier than the window before...
+                % ...the first bin or that start after the last bin end
+            lowest = min(a) - tp - window;
+            highest = max(b) - tp;
+            first = find(e(2:end) > lowest, 1);
+            last = find(e(1:end-1) < highest, 1, 'last');
+            if isempty(first), first = cells; end
+            if isempty(last), last = 1; end
+            last = max(last, first);
+        end
+        rows = cell(last-first+1, 1);
+        values = cell(last-first+1, 1);
+        columns = cell(last-first+1, 1);
+        smallest = 0;
+        for j = first:last
+            column = (primitive(time_lag(b, tp, e(j)), tau) - ...
                 primitive(time_lag(a, tp, e(j)), tau) - ...
                 primitive(time_lag(b, tp, e(j+1)), tau) + ...
                 primitive(time_lag(a, tp, e(j+1)), tau))./(b-a);
+            if j == 1 && s.initial_steady_1
+                column = column + 1 - ...
+                    (primitive(time_lag(b, tp, e(1)), tau)- ...
+                    primitive(time_lag(a, tp, e(1)), tau))./(b-a);
+            end
+            smallest = min(smallest, min(column));
+            use = find(column > 0);
+            rows{j-first+1} = use;
+            values{j-first+1} = column(use);
+            columns{j-first+1} = repmat(j, numel(use), 1);
         end
-        if s.initial_steady_1
-            out(:, 1) = out(:, 1) + 1 - ...
-                (primitive(time_lag(b, tp, e(1)), tau)- ...
-                primitive(time_lag(a, tp, e(1)), tau))./(b-a);
-        end
-        if any(out(:) < -1e-8)
+        if smallest < -1e-8
             fail('Cancellation', 'Time coordinates exceed the averaging precision.');
         end
-        out = sparse(max(out, 0));
+        out = sparse(vertcat(rows{:}), vertcat(columns{:}), ...
+            vertcat(values{:}), numel(a), cells);
         info.row_sum_1 = full(sum(out, 2));
         info.initial_steady_1 = s.initial_steady_1;
+        info.column_range = [first, last];
     case 'travel'
         t = vector(s, 'time_s');
         tau = scalar(s, 'tau_s_s', true);

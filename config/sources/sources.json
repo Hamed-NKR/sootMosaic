@@ -62,18 +62,33 @@
     "deposit": "not_deposited"
   },
   "inv_effective_density": {
-    "file": "experimental_effective_density/effective_density_validation_data.mat",
+    "file": "experimental_effective_density/inv_tandem_effective_density.mat",
     "variables": [
       "effective_density_data",
       "metadata"
     ],
     "producer": "main_inv_tandem outputs.source_id",
     "kind": "processed_measurement",
-    "cache_file": "../.sootmosaic-cache/main_valid/effective_density_validation_data.mat",
+    "cache_file": "../.sootmosaic-cache/main_valid/inv_tandem_effective_density.mat",
     "url": "",
     "doi": "",
     "sha256": "",
     "deposit": "not_deposited"
+  },
+  "legacy_effective_density_2025": {
+    "file": "experimental_effective_density/effective_density_validation_data.mat",
+    "variables": [
+      "effective_density_data",
+      "metadata"
+    ],
+    "producer": "UTILS.NORMALIZE_EFFECTIVE_DENSITY_DATA",
+    "kind": "processed_measurement",
+    "cache_file": "../.sootmosaic-cache/main_valid/effective_density_validation_data.mat",
+    "url": "",
+    "doi": "",
+    "sha256": "",
+    "deposit": "not_deposited",
+    "note": "Kept for comparison, not a default of any task"
   },
   "aac_k_calibration": {
     "file": "calibration/aac_k_calibration.mat",

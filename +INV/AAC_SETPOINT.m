@@ -1,4 +1,4 @@
-function [tau_s, da_m] = AAC_SETPOINT(cfg, step_id)
+function [tau_s, da_m] = AAC_SETPOINT(cfg, step_id, sheath_scale)
 % "AAC_SETPOINT" calculates the relaxation time and aerodynamic setpoint.
 % ----------------------------------------------------------------------- %
 %
@@ -12,11 +12,14 @@ function [tau_s, da_m] = AAC_SETPOINT(cfg, step_id)
 %         ...(inner radius 0.056 m, outer radius 0.060 m, length 0.206 m)....
 %         ...State and speed require a data or campaign reading record
 %     step_id: Nonempty row or tandem step label for input errors
+%     sheath_scale: Optional multiplier of the sheath flow at fixed speed,...
+%         ...default 1 (-). The classified setpoint time scales with it....
+%         ...The recorded setpoint check uses the unscaled flow
 % ----------------------------------------------------------------------- %
 %
 % Outputs:
-%     tau_s: Setpoint relaxation time (s)
-%     da_m: Setpoint aerodynamic diameter (m)
+%     tau_s: Setpoint relaxation time at the scaled sheath flow (s)
+%     da_m: Setpoint aerodynamic diameter at the scaled sheath flow (m)
 % ----------------------------------------------------------------------- %
 % Method: Tavakoli and Olfert (2013); Johnson et al. (2018, Eq. 2);
 %     ...Kiasadegh et al. (2026, Eqs. 6 and 14). Dimensions from the AAC...
@@ -56,6 +59,12 @@ if nargin < 2 || ...
         'A row or tandem step label is required.');
 end
 step_id = char(step_id);
+if nargin < 3, sheath_scale = 1; end
+if ~isnumeric(sheath_scale) || ~isreal(sheath_scale) || ...
+        ~isscalar(sheath_scale) || ~isfinite(sheath_scale) || sheath_scale <= 0
+    error('sootMosaic:AAC_SETPOINT:InvalidScale', ...
+        'Step %s requires a positive sheath flow scale.', step_id);
+end
 omega = required(cfg, 'scan', 'aac_speed_rad_s', step_id);
 temp = required(cfg, 'scan', 'aac_temperature_deg_c', step_id);
 pressure = required(cfg, 'scan', 'aac_pressure_kpa', step_id);
@@ -67,6 +76,27 @@ if r2 <= r1
     error('sootMosaic:AAC_SETPOINT:InvalidGeometry', ...
         'Step %s requires an outer radius greater than the inner.', step_id);
 end
+[tau_s, da_m] = setpoint(omega, qsh, temp, pressure, cfg, step_id);
+logged = cfg.si.scan.aac_setpoint_nm;
+if ~isempty(logged)
+    tol = cfg.checks.setpoint_rel_tol;
+    if isempty(tol) || ~isscalar(tol) || ~isfinite(tol) || tol <= 0
+        error('sootMosaic:AAC_SETPOINT:MissingCheckTolerance', ...
+            'Step %s requires a setpoint comparison tolerance.', step_id);
+    end
+    if abs(da_m/logged - 1) > tol
+        warning('sootMosaic:AAC_SETPOINT:SetpointMismatch', ...
+            'Step %s differs from its recorded aerodynamic setpoint.', step_id);
+    end
+end
+if sheath_scale ~= 1
+    [tau_s, da_m] = setpoint(omega, qsh*sheath_scale, temp, pressure, ...
+        cfg, step_id);
+end
+end
+
+function [tau_s, da_m] = setpoint(omega, qsh, temp, pressure, cfg, step_id)
+% Solving the setpoint with the identifiers of this function
 try
     [tau_s, da_m] = aac_setpoint_physics(omega, qsh, temp, pressure, cfg);
 catch err
@@ -82,18 +112,6 @@ catch err
                 'Step %s has no converged diameter bracket.', step_id);
         otherwise
             rethrow(err);
-    end
-end
-logged = cfg.si.scan.aac_setpoint_nm;
-if ~isempty(logged)
-    tol = cfg.checks.setpoint_rel_tol;
-    if isempty(tol) || ~isscalar(tol) || ~isfinite(tol) || tol <= 0
-        error('sootMosaic:AAC_SETPOINT:MissingCheckTolerance', ...
-            'Step %s requires a setpoint comparison tolerance.', step_id);
-    end
-    if abs(da_m/logged - 1) > tol
-        warning('sootMosaic:AAC_SETPOINT:SetpointMismatch', ...
-            'Step %s differs from its recorded aerodynamic setpoint.', step_id);
     end
 end
 end

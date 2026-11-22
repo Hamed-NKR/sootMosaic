@@ -56,7 +56,7 @@ describes the grouped density file used by the validation example.
    ```
 
 The [full setup guide](docs/getting_started.md) covers dependencies, data,
-the remaining stages, and all 38 quality-assurance (QA) checks. Main scripts clear workspace
+the remaining stages, and all 45 quality-assurance (QA) checks. Main scripts clear workspace
 variables and figures. Save them before running.
 
 ## The stages
