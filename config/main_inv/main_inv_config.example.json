@@ -85,6 +85,7 @@
     "weight": "",
     "timestamp": "",
     "cpc_detector_mode": null,
+    "aerosol_material_class": null,
     "condition": "",
     "group": "",
     "mcc_on": [],
@@ -156,9 +157,52 @@
   "cpc": {
     "efficiency_model": "unity",
     "efficiency_file": "",
+    "efficiency_file_sha256": null,
     "unity_bound_min_diameter_nm": null,
     "unity_bound_max_deficit": null,
-    "unity_bound_citation": null
+    "unity_bound_citation": null,
+    "internal_equivalent_length_m": null,
+    "deficit_profile": "none",
+    "deficit_ramp_top_nm": 140,
+    "operating_temperature_range_deg_c": [
+      10,
+      35
+    ],
+    "operating_pressure_range_kpa": [
+      75,
+      105
+    ],
+    "soot_fit": {
+      "citation": "Weber et al. (2023), Eq. 1 fitted to the published measurements (Zenodo doi:10.5281/zenodo.8115927), water CPC, fresh flame soot, 700 hPa, to 51 nm, normalized to a unity plateau",
+      "material_condition": "low_organic_carbon_soot",
+      "join_tolerance_1": 0.01,
+      "mode_sets": [
+        {
+          "detector_mode": "2nm",
+          "eq1_b_1": 1.529874,
+          "eq1_d1_nm": 5.747073,
+          "eq1_d2_nm": 4.295811,
+          "reference_seed_d50_nm": 2.2,
+          "sibling_seed_d50_nm": 4.3,
+          "diameter_scale_min_1": 0.29,
+          "diameter_scale_mode_1": 0.511628,
+          "diameter_scale_max_1": 1.0,
+          "join_diameter_nm": 30
+        },
+        {
+          "detector_mode": "7nm",
+          "eq1_b_1": 1.529874,
+          "eq1_d1_nm": 5.747073,
+          "eq1_d2_nm": 4.295811,
+          "reference_seed_d50_nm": 7.0,
+          "sibling_seed_d50_nm": 4.3,
+          "diameter_scale_min_1": 1.4,
+          "diameter_scale_mode_1": 1.627907,
+          "diameter_scale_max_1": 2.54,
+          "join_diameter_nm": 75
+        }
+      ]
+    }
   },
   "scan_response": {
     "enabled": true,
@@ -275,6 +319,8 @@
     "route_a_analysis": "peak_fit_raw_concentration",
     "mcc_off_charge_components": true,
     "route_cross_check": true,
+    "route_b_software_efficiency_file": null,
+    "route_b_software_efficiency_file_sha256": null,
     "dead_time_unit": "unknown"
   },
   "peak_fit": {

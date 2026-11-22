@@ -90,6 +90,105 @@ The bound keys are empty in the example, so unity is never assumed without a
 stated source. `cpc.efficiency_file` is empty and names a characterized curve
 when one is available.
 
+### Counting efficiency models
+
+`cpc.efficiency_model` selects one of three models.
+
+| Model | Use | Reads |
+| --- | --- | --- |
+| `unity` | One inside a cited bound, refused below it | `cpc.unity_bound_*` |
+| `soot_fit` | Water counter on fresh low organic carbon soot, any diameter | `cpc.soot_fit`, `scan.cpc_detector_mode`, `scan.aerosol_material_class`, `cpc.internal_equivalent_length_m`, the unity deficit bound and its citation |
+| `table` | A tabulated curve, linear in log diameter | `cpc.efficiency_file` and `cpc.efficiency_file_sha256` |
+
+#### Model soot_fit
+
+The model describes a water counter counting fresh low organic carbon soot.
+The activation factor is Eq. 1 of Weber et al. (2023) fitted to their
+published measurements of a water counter with a three-stage growth tube on
+flame soot at 700 hPa up to 51 nm and normalized to a unity plateau. The
+normalization is an assumption, supported by the agreement of that counter
+with the electrometer reference and with a butanol counter between 28 and
+51 nm. The steps above 55 nm, where both counters fall below the reference
+alike, are not fitted. The 700 hPa coefficients are used at ambient pressure
+unchanged, which is an extrapolation.
+
+The efficiency is the product of four factors.
+
+| Factor | Definition | Setting |
+| --- | --- | --- |
+| Activation | `a(d/s)` of Eq. 1, divided by its value at the join below the join, one above | `cpc.soot_fit.mode_sets[]` |
+| Internal penetration | Tube form of Gormley and Kennedy (1949) through `INV.PENETRATION` at the counting flow | `cpc.internal_equivalent_length_m` |
+| Deficit profile | One, or a ramp that rises or falls with diameter | `cpc.deficit_profile`, `cpc.deficit_ramp_top_nm`, `cpc.unity_bound_max_deficit` |
+| Global amplitude | Draw `cpc_scale_1` within one minus the deficit and one, applied inside `CPC_EFF` and so in the kernel and in route B alike | `cpc.unity_bound_max_deficit` |
+
+Project defaults and their reasoning.
+
+- Detector modes. One entry of `cpc.soot_fit.mode_sets` per mode text, matched
+  exactly. A recorded mode without an entry stops the run. The entries for the
+  2 nm and 7 nm presets use the cut points of the 3789 specification sheet
+  (revision C, 2.2 and 7 nm, sucrose) and the ammonium sulfate cut point of
+  the water counter of Weber et al. (2023, Table 1, 4.3 nm at 700 hPa).
+- Diameter scale. The curve is moved to a mode by dividing diameters by
+  `s`. The central `s` is the ratio of the two cut points, 0.511628 for the
+  2 nm mode and 1.627907 for the 7 nm preset, and the loader refuses a central
+  value more than 1 percent from that ratio. Both counters use a moderated
+  three-stage tube and the Kelvin relation links supersaturation to the
+  activation diameter, so the ratio is a reasonable first scale. It does not
+  fix the soot response, residence time or optical response of the other
+  counter. The scale is therefore drawn from a triangular prior with its
+  mode at the ratio. The 2 nm bounds are 0.29 and 1. The lower end is
+  Koehler-like scaling of the cut points, (2.2/5.0)^1.5 = 0.2919, rounded to
+  0.29, where 5.0 nm is the upper end of the experimental ammonium sulfate cut
+  point of the water counter, 4.3 + 0.7 nm (Weber et al. 2023, Table 1). The
+  upper end is the curve as measured. The 7 nm bounds are 1.40 (6.0/4.3) and 2.54 ((8.0/4.3)^1.5).
+  These are priors, not physical bounds.
+- Fit terms. The uncertainty of the fit of Eq. 1 and the difference between the
+  water and butanol counters are folded into this prior. The curve at `s = 1`
+  is the sensitivity case.
+- Join. The activation factor is renormalized to meet one at 30 nm for the
+  2 nm mode, where the unscaled curve reaches 99.5 percent (30.3 nm), and at
+  75 nm for the 7 nm preset. The curve is continuous for every draw. The lift
+  below the join, below 0.7 percent for the defaults, must stay below
+  `cpc.soot_fit.join_tolerance_1` (0.01).
+- Internal losses. The loss inside the counter is an assumed equivalent tube
+  length. It is not a measured property of the counter and the activation
+  curve may already include part of it. The key stays empty in the example. A
+  run on measured data must set it, and zero is accepted and flagged
+  (`internal_loss_flag`). Sensitivity rows set it to zero and to twice its value.
+- Deficit. The global amplitude is a draw on `[1 - delta, 1]` at every
+  diameter, with `delta` from `cpc.unity_bound_max_deficit` (0.10 recommended,
+  0.05 as a paired sensitivity row). The printed plateaus of the water and
+  butanol counters at 700 hPa are 0.92 and 0.93 (Weber et al. 2023, Table 2).
+  Between 28 and 51 nm the water counter reads 0.98 of the electrometer and
+  1.00 of the butanol counter. The 5 percent of the specification sheet is a
+  concentration accuracy, not a calibration on soot. The effect of the
+  deficit on effective density is measured by paired runs and not assumed to
+  vanish. `cpc.deficit_profile` adds the size-dependent profiles
+  `rising_above_join` and `falling_from_join`, which ramp in log diameter
+  between the join and `cpc.deficit_ramp_top_nm` (140 nm, the top of the
+  measured steps, 138 nm).
+- Material. The curve holds for low organic carbon soot from lean flames
+  (`scan.aerosol_material_class` must equal `cpc.soot_fit.material_condition`).
+  Water counters can undercount organic-rich soot far above their cut point
+  (Keller et al. 2013).
+- Operating range. Every run is a measured-data run unless the loader was
+  told that it reads a synthetic fixture (`TestFixture`). A measured-data run
+  must record `cpc.internal_equivalent_length_m` and have its gas state inside `cpc.operating_temperature_range_deg_c`
+  (10 to 35 degC) and `cpc.operating_pressure_range_kpa` (75 to 105 kPa),
+  the ambient range of the 3789 specification sheet.
+- Flags. `info.provisional_cpc_curve` marks every result that rests on the
+  transfer prior and the internal-loss proxy. `info.extrapolated` marks
+  diameters below `s` times 4.25 nm, the smallest fitted step.
+  `info.eta_sd` is the standard deviation of the efficiency over the prior of `s`
+  and is zero at and above the join.
+
+#### Model table
+
+The file has two columns, `diameter_nm` and `efficiency`, with a header row.
+Diameters increase and are positive, values lie in `[0, 1]`, and the SHA-256
+digest in `cpc.efficiency_file_sha256` is checked before the file is read. A
+diameter outside the table is refused.
+
 ## 5. Scan response
 
 The logged delay is read as the plug-flow delay plus the counter time
@@ -220,6 +319,33 @@ dead time at or above the bin time is refused. Acquisition timing stays at the
 recorded bin time.
 Route B exports without multiple-charge correction are fitted with their
 charge components, and campaigns with both routes compare them.
+
+Route B exports without multiple-charge correction are fitted in export
+space, which keeps the software efficiency array on the model side and the
+counter efficiency of `CPC_EFF` inside the kernel. Under `soot_fit` an export
+observation therefore carries two representations of one export.
+
+| Field | Content |
+| --- | --- |
+| `values` | The channels as exported, no efficiency factor, `representation` is `export` |
+| `efficiency_replaced` | The channels times `F`, the software array over `CPC_EFF` at the channel diameters, with the draw in force |
+| `efficiency_replaced_applied` | True once `F` is in the channels, `efficiency_replaced_applications` counts the applications and must be one |
+| `software_mode` | The mode the software printed |
+| `export_flags` | Units, weight, channels per decade, multiple-charge and diffusion-loss flags of the export |
+
+Diagonal consumers read `efficiency_replaced` and stop on a second
+application of `F` or on a stored draw that differs from the draw in force.
+An omitted draw means the nominal one. Their variances and covariances must
+be declared. `export` covariances are transformed to `F S F'` (variances by
+`F^2`), `replacement` covariances must carry the draw they were built for,
+and an unstated space stops the run. Imported observations always carry the
+measured-data checks of `CPC_EFF`.
+`F` replaces only the diagonal efficiency division of the software. A
+multiply charged particle keeps the efficiency of its apparent channel
+diameter, so the result is not the physical distribution. The software array
+is a table file named by `observation.route_b_software_efficiency_file`
+with its digest in `observation.route_b_software_efficiency_file_sha256`.
+A zero or non-finite efficiency at any channel stops the observation.
 
 The tandem peak fit uses every channel of the window and one latent
 lognormal population in dm, pushed through the full kernel of every retained

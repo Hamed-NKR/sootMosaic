@@ -73,8 +73,37 @@ These are `beta_ideal_ratio`, `beta_nonideal_ratio`, `software_efficiency_ratio`
 
 ### Counting efficiency and charge
 
-For unity counting efficiency, supply `cpc.unity_bound_min_diameter_nm`,
-`cpc.unity_bound_max_deficit`, and `cpc.unity_bound_citation`.
+`cpc.efficiency_model` selects the model of `INV.CPC_EFF`.
+
+| Model | Supply |
+| --- | --- |
+| `unity` | `cpc.unity_bound_min_diameter_nm`, `cpc.unity_bound_max_deficit` and `cpc.unity_bound_citation` |
+| `soot_fit` | `scan.cpc_detector_mode`, `scan.aerosol_material_class`, `cpc.unity_bound_max_deficit` with its citation, and `cpc.internal_equivalent_length_m` on measured data |
+| `table` | `cpc.efficiency_file` with `cpc.efficiency_file_sha256` |
+
+Model `soot_fit` is the water-counter activation curve of Weber et al. (2023,
+Eq. 1) moved to the detector mode of the counter, with an assumed internal
+loss and a deficit bound. Each mode is one entry of `cpc.soot_fit.mode_sets`,
+matched to the recorded mode text exactly. A recorded mode without an entry
+stops the run. The draw field `cpc_diameter_scale_1` multiplies the central
+diameter scale of the mode and `cpc_scale_1` is the global amplitude, which
+`soot_fit` applies itself at every diameter within one minus the deficit and one.
+`info.eta_sd` gives the spread of the efficiency over the diameter-scale prior
+and `info.provisional_cpc_curve` marks results that use it. The reasoning for
+every default is in `config/main_inv/DEFAULTS.md`, section 4.
+
+For a route B export under `soot_fit`, `INV.OBSERVATION` also returns
+`efficiency_replaced`, the channels with the counter efficiency of `CPC_EFF`
+in place of the software array named by
+`observation.route_b_software_efficiency_file`. An optional fourth input
+carries the kernel draw in force. `INV.MOMENTS` and the diagonal fits of
+`INV.PEAK_FIT` read `efficiency_replaced` once and stop on a stale draw, where
+an omitted draw means the nominal one. Their covariances carry a declared
+space. `covariance_space` (`INV.MOMENTS`) and `variance_space`
+(`INV.PEAK_FIT`) are `export`, which transforms the input to `F S F'`, or
+`replacement`, which needs the matching `covariance_draw` or `variance_draw`.
+An unstated space stops the run. The export-space fit reads `values`.
+
 Select charge models with `opts.Model` in `INV.CHARGE_FRAC` calls.
 Published charge-model coefficients are in `config/instruments/charging.json`.
 
