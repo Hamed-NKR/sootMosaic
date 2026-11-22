@@ -450,6 +450,25 @@ is reported when the dip between two maxima exceeds twice the posterior
 standard deviation at the dip in at least 95 percent of draws, so a dip of
 noise size is not read as a mode.
 
+Further diagnostics compare the two 2D variants column by column, flagging a
+difference above `diagnostics.variant_difference_sd` times its sampling
+standard deviation. The predictive reference holds the observation weights at
+the fitted solution and reselects lambda and the prior family in every
+replicate (`diagnostics.predictive_reference`). A reference that re-estimates
+the weights as well is available as `full`. A drawn uncertainty term must move
+the statistic it is meant to move. The correlation between the term and the
+statistic over the outer draws is tested at
+`diagnostics.term_response_level`. Terms reported without a claim, such as an
+amplitude that the solution absorbs, are measured and never flagged. A scan
+whose fitted concentration departs from the common profile of its repeat group
+by more than `diagnostics.profile_departure_sd` Poisson standard deviations in
+more than `diagnostics.profile_departure_share_max` of its bins is reported and
+estimated alone. Up and down scans and the two routes are compared at the
+interval level `diagnostics.agreement_level`. The impactor flow must lie inside
+`diagnostics.impactor_flow_range_lpm`, the stated range of the 3082 manual
+(Table 2-10), and the logged D50 must agree with Eq. B-1 within
+`checks.impactor_d50_rel_tol`.
+
 ## 14. Data exclusion
 
 Each excluded scan carries its reason code. X1 removes records that the
@@ -493,3 +512,174 @@ only as a start value. Kurtosis is the Pearson kurtosis of log10 diameter.
 It equals 3 for an untruncated lognormal diameter distribution. Results are
 reported in nm, kg/m3 and micrograms per m3, and every result carries its
 provenance record.
+
+## 17. Validation suite and release gate
+
+The suite `QA.TEST_INV_COVERAGE` simulates Poisson counts from phantoms on a
+finer grid than the inversion grid and scores the 95 percent intervals of the
+reported statistics. A release case is one statistic of one phantom, window and
+count level. Every statistic ends in one of three states.
+
+| State | When | Effect on release |
+| --- | --- | --- |
+| Scored | exactly the rule draws reported an interval, with the complete confirmation stage when the first stage fails | count rule and pooled rule |
+| Withheld as expected | fewer intervals after the full draw budget (4 times the first-stage draws), and every recorded reason is one the catalog declares | its own check of the reason, never counted as coverage |
+| Incomplete | fewer intervals without a declared reason or before the full budget, or a confirmation stage that is missing or short | blocks |
+
+The declarations come from the catalog through the manifest, never from the
+stored results, and a record whose stored declaration differs from the
+catalog does not release. Declared reasons are a second population or a tail
+above the window top, for the GM and GSD of phantoms that are not one
+lognormal. A row whose every case is withheld as expected is reported as
+withheld. Unresolved population tests and rule rows run below their release
+draws are incomplete as well.
+
+Report entries carry a status (passed, failed, incomplete, withheld,
+insufficient evidence or pending) apart from the pass flag. Deterministic rule
+rows (`evidence_exact`, `charge_model_sensitivity`) fail at every level.
+Statistical checks at the `smoke` and `short` levels report insufficient
+evidence and never pass as validated.
+
+Per-case count rule. A case runs 200 draws. It passes with at least 180
+successes, a coverage of 0.90 with a 95 percent Wilson lower limit of 0.85
+(`gate.first_stage_draws`, `gate.first_stage_pass_count`). Otherwise 400 fresh
+draws follow, counted only toward that case, and the case passes with at least
+552 successes in the 600 draws (`gate.confirmation_draws`,
+`gate.combined_pass_count`). The pass probability is
+P(X >= 180) + sum over x below 180 of P(X = x) P(Y >= 552 - x), with X
+binomial in 200 draws and Y binomial in 400 draws. A case of true coverage
+0.95 fails with probability 7.96e-5. At true coverage 0.90 it passes with
+probability 0.562 and at 0.85 with probability 0.0255.
+
+Pooled rule. The proportion of successes over all first-stage draws of a row
+must lie between 0.90 and 0.99 (`gate.pooled_min`, `gate.pooled_max`). The
+plain empirical proportion is used and no interval enters this rule.
+Confirmation draws are not pooled.
+
+One-sided rows. A one-sided bound passes the per-case count rule, and the
+95 percent Wilson upper limit of its pooled proportion must be at least 0.95
+(`gate.wilson_upper_min`), so a bound of true coverage 0.95 is not failed by
+sampling. These rows belong to the standalone product.
+
+Operating characteristics. The gate record reports, per product and per row,
+the probability that the coverage rules fail a correct method of coverage 0.95.
+It uses the scored cases of each row and their actual first-stage draw counts,
+and it states the assumption that statistics, cases and rows are independent.
+The count rules and the pooled rule of a row read the same first-stage counts,
+so the row failure is their joint probability, computed by convolution of the
+per-case counts. The count-rule and pooled-rule components and their sum, an
+upper bound, are listed beside it. One statistic of 200 draws fails with
+probability 0.00156 (the pooled range 180 to 198 already implies the
+first-stage pass), and a row of 400 pooled first-stage draws fails its pooled
+rule alone with probability about 1.64e-5. Statistics of one realization are correlated, and
+the selection by withholding and the rule rows are not included. The figures
+are therefore not the failure probability of the whole predicate. The
+population rule alone, a false rejection limit of 4 in 200 draws at a true
+rate of 0.01, fails with probability 0.05175.
+
+Rows that compute their own pass flag cover exact checks and summary
+statistics, among them the evidence against a dense Gaussian marginal
+likelihood, lambda accuracy, noise bias, grid and kernel-draw convergence and
+the predictive false-flag rates. They run at their release draw counts in the
+gate.
+
+The misspecified peak row (`tandem_peak_misspecified`) is an interval row. Its
+two cases, `two_close` and `skewed`, score the fitted CMD and GSD against the
+GM and GSD of the whole population. The screen is expected to withhold both
+when it detects the second population. The CMD bias is reported in the case
+information and is not part of the decision.
+
+Release predicate. `INV.DIAGNOSE('release', run_record, cfg)` is true only
+when a full gate record exists for the same dependency digest and configuration
+digest, holds exactly the results the manifest requires and every row
+applicable to the product passed. `QA.TEST_INV_COVERAGE('manifest')` lists the
+required rows, cases, statistics and declared withholding of the installed
+catalog at the full level. The release test always builds it from the
+catalog, and a manifest supplied in `opts.manifest` that differs from it
+blocks the release. A missing, repeated or
+extra result blocks, and every pending row of the manifest blocks. Partial runs
+(`Rows`, `Cases` or the smoke subset), rows run at fewer than their release
+draws and records from the shorter levels never release. A missing catalog
+module is an error. The tandem product excludes the standalone rows, and rows
+marked experimental never enter the predicate. The predicate recomputes every
+decision from the stored counts.
+
+Dependency digest. The SHA-256 over the listed files, hashed with line endings
+normalized (`gate.dependency_files`). The list holds the numerical `+INV`
+files, `UTILS.LOAD_DATASET_SOURCE`, `UTILS.LOAD_VALIDATION_SOURCE` and
+`UTILS.RUN_MAIN_VALIDATION`, the key dictionary and example configuration of
+`config/main_inv` and the instrument files of `config/instruments`. Changes to
+the README, the documentation and unrelated packages do not change it. The
+configuration digest covers the sections named in
+`gate.configuration_sections`, the `cpc`, `scan_response` and `penetration`
+sections included. Sample tubes and the charging temperature follow a data set
+and are not hashed.
+
+Configuration. The gate record certifies the `Config` file of
+`TEST_INV_COVERAGE` as supplied, resolved without the synthetic scan and
+without overrides. Its digest is a compatibility identifier of the procedure.
+Every case and rule row loads the same file with a synthetic scan, and a check
+before the run confirms that the scan leaves every certified section unchanged.
+The execution copies replace only `scan`, `instruments` and
+`penetration.tubes`, set `scan_response.enabled` to false, give the counter a
+synthetic unity bound only when the procedure leaves it unset, and set `mode`
+and `peak_fit.max_populations` per case. The record keeps the replacements in
+two lists.
+
+| List | Entries | Scope |
+| --- | --- | --- |
+| `results.synthetic_overrides` | every scan, instrument and sample-tube setting of the synthetic scan, the charging temperature, the scan response, the counter bound, `mode`, `rng_seed` and `peak_fit.max_populations` at the reference scan, and the population-test replicates and alpha of the level | every case, or the reference scan where a case sets its own value |
+| `results.case_overrides` | per interval and bound case the settings that differ from the supplied procedure (sheath flow, window, charging temperature, population limit, replicates and alpha), the population limit of the draw analysis and every setting of the shared screen, for cases built on a nested scenario (the shared campaign) and on a grouped scan of its own (row grouping, window 40 to 400 nm) as well | row, case key and stage |
+
+Each entry holds the supplied and the effective value. Rule rows prepare their
+scenarios internally and appear only through the level entries. A procedure
+branch that the suite overrides, such as the scan response, is therefore not
+validated by the gate record.
+
+Levels. `smoke` is the level of the package test run. It runs the first case
+of `in_window_statistics`, `structured_phantoms`, `kernel_monte_carlo`,
+`global_predictive_false_flag`, `evidence_exact`, `row_grouping`,
+`shared_calibration_campaign` and `tandem_peak_misspecified` with 3 draws and
+records every pending row. The other rows of each group, among them the bound
+rows and the rule rows that repeat the population screen, run only at `short`
+and above, or at `smoke` with `'Rows', 'all'`. `short` runs every case with 10
+draws and a confirmation stage of 20 draws. `standard` uses 30 draws. `full`
+uses the release counts above. The `smoke` and `short` screen runs once per
+case on the expected counts with 2 replicates and is an execution check, not
+the production screen. `standard` and `full` screen every draw with the
+configured replicates and level. The 30-draw level is for development.
+
+Short level. A run of every case takes about 20 minutes on a laptop. It keeps
+every case and every code path and trades precision for time.
+
+| Setting | Short level | Release levels |
+| --- | --- | --- |
+| Scan channels per decade | at most 48 | as specified (128 in most cases) |
+| Inversion cells per decade | 0.75 of the specified count | as specified |
+| Kernel pool of the kernel Monte Carlo | 4 kernels on the inversion grid and 4 on the fine grid for the simulated counts | 20 kernels, a new kernel for each simulated scan |
+| Latent-population screen | once per case, on the rounded expected counts, with 2 bootstrap replicates | for every simulated scan |
+| Bootstrap replicates of the tandem peak fits | 2 | the configured count |
+| Draws of the costly cases (structured, bound, peak-fit, nuisance and campaign cases) | at most 4 | as for the other cases |
+| Draws of the rule rows with a screen or a kernel pool | 2 | 200 |
+| Replicates of the predictive checks | at most 20 | 2000 |
+| Draw cap when intervals are withheld | 1.5 times the draws | 4 times (full) |
+
+The kernel of raw counts is linear in the sample volume. Cases that differ
+only in count or phantom therefore share one kernel build, at every level and
+without change of result. The cache key is the SHA-256 of a typed encoding of
+every kernel input (class, size and the bits of every number, sparse indices,
+field names and container boundaries) over the grid, the observation without
+counts and volumes, the resolved configuration, the impactor and the draw. The
+counts and volumes are checked before any lookup (real finite double vectors of
+one length per channel, whole counts, one common positive volume). Inputs
+that fail these checks, and values without an encoding, go to `KERNEL_1D`
+directly. Function handles have no encoding, since two closures of the same
+text can capture different values, so an impactor density given as a function
+always bypasses the cache. Because the screen sees noise-free counts
+at the short level, a withheld interval there follows from the phantom and the
+grid and not from sampling noise, and it counts as insufficient evidence. The
+coverage counts of the short level check that every case runs and reports.
+They are too few to test a coverage rate.
+
+Phantom parameters, kernel term ranges and count levels of the synthetic cases
+are test inputs. They are project defaults with no measured source.
