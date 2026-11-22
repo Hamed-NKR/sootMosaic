@@ -64,6 +64,8 @@ dictionary = fullfile(directory, 'main_inv.keys.json');
 rows = read_rows(dictionary);
 cfg = read_raw(config_path, dictionary, rows, strict);
 original = cfg;
+% Fixture runs are marked for the counting efficiency checks of measured data
+cfg.test_fixture = fixture;
 [cfg.model, ~, cfg.model_params, cfg.model_source] = ...
     UTILS.MODEL_PROFILE(cfg.model_profile, 'INV', ...
     option(cfg, 'model_overrides', struct()), struct('Strict', strict));
@@ -228,6 +230,18 @@ for k = 1:numel(rows)
         record.from_config = false;
     end
     cfg.reading(end + 1, 1) = record;
+end
+
+% One counting-efficiency entry per detector mode text
+modes = get_path(cfg, 'cpc.soot_fit.mode_sets');
+if iscell(modes)
+    names = cell(size(modes));
+    for k = 1:numel(modes)
+        names{k} = modes{k}.detector_mode;
+    end
+    if numel(unique(names)) ~= numel(names)
+        fail('DuplicateMode', 'Two soot_fit entries share one detector mode.');
+    end
 end
 
 % Matching the logged nozzle against the cited range of its registry entry

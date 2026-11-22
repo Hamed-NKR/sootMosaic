@@ -31,7 +31,7 @@ names = {'example without a local file', 'dictionary coverage both ways', ...
     'impactor registry and SI range', 'array segment conversion', ...
     'inversion grid and report defaults', 'registry dictionary coverage', ...
     'provenance digests', 'invalid source types and campaign shape', ...
-    'dictionary defaults without extends'};
+    'dictionary defaults without extends', 'soot_fit mode sets as a list'};
 pass = false(size(names));
 for k = 1:numel(names)
     directory = fullfile(folder, sprintf('case_%02d', k));
@@ -220,9 +220,13 @@ switch index
             'sootMosaic:LOAD_MAIN_INV_CONFIG:Placeholder');
     case 14
         file = overlay(opts, struct('unexpected_key', 1));
+        % Isolating the assertion from ambient warnings, state restored after
+        warning_state = warning('on', 'sootMosaic:CONFIG_READ:UnknownKey');
         lastwarn('');
         load_config(file, data, campaign, opts);
         [~, id] = lastwarn;
+        warning(warning_state);
+        lastwarn('');
         check(strcmp(id, 'sootMosaic:CONFIG_READ:UnknownKey'));
         opts.Strict = true;
         fails(@() load_config(file, data, campaign, opts), ...
@@ -355,6 +359,45 @@ switch index
         check(strcmp(cfg.mode, 'tandem'));
         check(isempty(cfg.calibration.k_dm.uncertainty));
         check(cfg.report.d_cap_nm == 1400);
+    case 28
+        cfg = load_config(example, data, campaign, opts);
+        check(strcmp(cfg.cpc.efficiency_model, 'unity'));
+        sets = cfg.si.cpc.soot_fit.mode_sets;
+        check(numel(sets) == 2 && strcmp(sets{1}.detector_mode, '2nm') && ...
+            strcmp(sets{2}.detector_mode, '7nm'));
+        near(sets{1}.join_diameter_nm, 30e-9);
+        near(sets{1}.eq1_d1_nm, 5.747073e-9);
+        near(sets{2}.reference_seed_d50_nm, 7e-9);
+        check(sets{1}.eq1_b_1 == 1.529874 && sets{1}.diameter_scale_mode_1 == 0.511628);
+        near(cfg.si.cpc.operating_temperature_range_deg_c(:).', [283.15, 308.15]);
+        near(cfg.si.cpc.operating_pressure_range_kpa(:).', [75e3, 105e3]);
+        raw = jsondecode(fileread(example));
+        modes = raw.cpc.soot_fit.mode_sets;
+        missing = rmfield(modes, 'detector_mode');
+        file = overlay(opts, struct('cpc', struct('soot_fit', ...
+            struct('mode_sets', missing))));
+        try
+            load_config(file, data, campaign, opts);
+            error('sootMosaic:QA:InvConfigFailed', 'Expected a missing field.');
+        catch err
+            check(strcmp(err.identifier, ...
+                'sootMosaic:CONFIG_READ:MissingKey') && ...
+                contains(err.message, 'detector_mode'));
+        end
+        modes(2).detector_mode = modes(1).detector_mode;
+        file = overlay(opts, struct('cpc', struct('soot_fit', ...
+            struct('mode_sets', modes))));
+        fails(@() load_config(file, data, campaign, opts), ...
+            'sootMosaic:LOAD_MAIN_INV_CONFIG:DuplicateMode');
+        % Mode names cannot be object keys, which is why the sets are a list
+        file = fullfile(opts.ConfigDirectory, 'keyed.json');
+        fid = fopen(file, 'wb');
+        cleanup = onCleanup(@() fclose(fid));
+        fwrite(fid, ['{"extends":"main_inv_config.example.json","cpc":' ...
+            '{"soot_fit":{"2nm":{"detector_mode":"2nm"}}}}'], 'char');
+        clear cleanup
+        fails(@() load_config(file, data, campaign, opts), ...
+            'sootMosaic:CONFIG_READ:InvalidName');
 end
 end
 

@@ -90,7 +90,10 @@ end
 if draw.cpc_scale_1 < 1-cpc_info.unity_margin_ratio
     error(['sootMosaic:' caller ':EfficiencyDraw'], 'Efficiency draw exceeds the sourced deficit.');
 end
-loss = loss.*eta*draw.cpc_scale_1;
+% The soot_fit model applies the amplitude draw itself, other models do not
+amplitude = draw.cpc_scale_1;
+if isfield(cpc_info, 'model') && strcmp(cpc_info.model, 'soot_fit'), amplitude = 1; end
+loss = loss.*eta*amplitude;
 k = flow_ratio*k.*loss(:).';
 info = struct('charge', charge_info, 'loss_1', loss, ...
     'internal', internal_info, 'dma', dma_info, 'cpc', cpc_info, ...

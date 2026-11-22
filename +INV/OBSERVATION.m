@@ -1,4 +1,4 @@
-function obs = OBSERVATION(scan, cfg, correction)
+function obs = OBSERVATION(scan, cfg, correction, draw)
 % "OBSERVATION" builds route-specific data and applies dilution once.
 % ----------------------------------------------------------------------- %
 %
@@ -11,6 +11,8 @@ function obs = OBSERVATION(scan, cfg, correction)
 %     correction: AAC route B factors beta_ideal_ratio, beta_nonideal_ratio,
 %         ...software_efficiency_ratio, counting_efficiency_ratio and...
 %         ...tube_penetration_ratio, derived by the classifier model
+%     draw: Optional scalar kernel draw in force. Route B under the...
+%         ...soot_fit counting efficiency passes it to CPC_EFF
 % ----------------------------------------------------------------------- %
 %
 % Outputs:
@@ -18,7 +20,12 @@ function obs = OBSERVATION(scan, cfg, correction)
 %         ...variants retain both row operations when unresolved. Raw...
 %         ...database counts use provisional nominal exposure only until...
 %         ...the dead-time unit is declared. Route B SMPS exports carry...
-%         ...representation export
+%         ...representation export and the printed mode (software_mode)...
+%         ...and header flags (export_flags). Under soot_fit they also...
+%         ...carry efficiency_replaced, the channels multiplied by the ratio...
+%         ...of the software efficiency array to CPC_EFF at the channel...
+%         ...diameters, with the draw in force, the factor and the flag...
+%         ...efficiency_replaced_applied. values stay as exported
 % ----------------------------------------------------------------------- %
 % Method: Kiasadegh et al. (2026, Sec. 3.3, p. 703); Wiedensohler et al....
 %     ...(2012, Appendix A5.1); Sipkens et al. (2020, part I, Eq. 23);...
@@ -26,6 +33,7 @@ function obs = OBSERVATION(scan, cfg, correction)
 %     ...SMPS 3789 counter manual, live-time correction (p. 5-2).
 
 if nargin < 3, correction = struct(); end
+if nargin < 4, draw = struct(); end
 if isfield(scan, 'dilution_applied') && scan.dilution_applied
     fail('AlreadyDiluted', 'An observation cannot be diluted twice.');
 end
@@ -267,10 +275,67 @@ else
     obs.software_dilution_factor_ratio = software;
     obs.allowed_consumers = {'PEAK_FIT', 'MOMENTS'};
     obs.comparison = scan.software_statistics;
+    obs.software_mode = NaN;
+    if isfield(scan.software_statistics, 'mode_nm')
+        obs.software_mode = scan.software_statistics.mode_nm;
+    end
+    obs.export_flags = export_flags(data, scan.channels);
+    if isfield(cfg, 'cpc') && isfield(cfg.cpc, 'efficiency_model') && ...
+            strcmp(cfg.cpc.efficiency_model, 'soot_fit')
+        obs = replace_efficiency(obs, cfg, draw);
+    end
 end
 if any(isinf(obs.values(:)))
     fail('Overflow', 'Observation conversion produced infinite values.');
 end
+end
+
+function flags = export_flags(data, channels)
+% Header settings of the export that define its channel values
+flags = struct('units', '', 'weight', data.weight, ...
+    'channels_per_decade', [], 'mcc_on', data.mcc_on, 'dlc_on', data.dlc_on);
+if isfield(channels, 'unit'), flags.units = channels.unit; end
+if isfield(data, 'channels_per_decade')
+    flags.channels_per_decade = data.channels_per_decade;
+end
+end
+
+function obs = replace_efficiency(obs, cfg, draw)
+% Channels as the software would print them with CPC_EFF in place of its own
+% counter efficiency array, F = eta_software/eta_CPC_EFF at channel midpoints
+% The software array is a digest-checked table, read by the table model
+file = cfg.observation.route_b_software_efficiency_file;
+if isempty(file)
+    fail('MissingSoftwareEfficiency', ...
+        'Route B under soot_fit needs the software efficiency file.');
+end
+% An imported observation always carries the measured-data checks
+cfg.test_fixture = false;
+table_cfg = cfg;
+table_cfg.cpc.efficiency_model = 'table';
+table_cfg.cpc.efficiency_file = file;
+table_cfg.cpc.efficiency_file_sha256 = ...
+    cfg.observation.route_b_software_efficiency_file_sha256;
+% Both efficiencies at the channel diameters (m)
+d_m = obs.diameter_nm(:)*1e-9;
+eta_software = INV.CPC_EFF(d_m, table_cfg);
+eta_cpc = INV.CPC_EFF(d_m, cfg, draw);
+% A zero or non-finite efficiency cannot be divided out
+if any(~isfinite(eta_software) | eta_software <= 0 | ...
+        ~isfinite(eta_cpc) | eta_cpc <= 0)
+    fail('ZeroDenominator', 'A counter efficiency is zero or not finite.');
+end
+% F is the software efficiency over the counter efficiency (-)
+factor = eta_software./eta_cpc;
+obs.efficiency_factor = reshape(factor, size(obs.values));
+obs.efficiency_replaced = obs.values.*obs.efficiency_factor;
+% Flags that let a consumer refuse a second application of F
+obs.efficiency_replaced_applied = true;
+obs.efficiency_replaced_applications = 1;
+obs.efficiency_draw = draw;
+obs.efficiency_software_sha256 = UTILS.FILE_SHA256(file);
+obs.report{end+1} = ...
+    'efficiency_replaced holds the channels with the counter efficiency of CPC_EFF.';
 end
 
 function [value, known] = dilution(scan, cfg)

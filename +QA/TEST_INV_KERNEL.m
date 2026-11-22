@@ -29,7 +29,7 @@ try
         'delay_adjustment_s', 0, 'bin_time_s', 0.02, ...
         'low_hold_s', 1, 'up_time_s', 120, 'high_hold_s', 2, ...
         'voltage_low_v', 10, 'voltage_high_v', 10000, ...
-        'window_min_nm', 14.1, 'window_max_nm', 964.7, ...
+        'window_min_nm', 14, 'window_max_nm', 960, ...
         'impactor_d50_nm', 1384);
     data.instruments = struct('impactor_nozzle_cm', 0.071, 'impactor_flow_lpm', 0.3);
     data.penetration.tubes = {struct('id', 'synthetic zero external path', ...
@@ -53,7 +53,8 @@ try
     tests = {@grids, @partial_grid, @reduced_guard, @hand_forward, ...
         @quadrature, @travel, @interval_operator, @step_fit, ...
         @desmearing, @exposure_order, @scan_cmd, @tandem_integral, ...
-        @aac_marginal, @support_rule, @convergence, @refusals_and_draws};
+        @aac_marginal, @support_rule, @convergence, @refusals_and_draws, ...
+        @soot_kernel};
     names = {'Grid centers boundaries and widths', 'Partial density mask', ...
         'Reduced observation refusal', 'Hand forward distribution', ...
         'Lognormal independent quadrature and two refinements', ...
@@ -63,7 +64,8 @@ try
         'Forward and de-smeared CMD on up and down histories', ...
         'Tandem independent integral', 'Ideal AAC marginal identity', ...
         'Impactor and charge-dependent grid support', ...
-        'Point and SD grid convergence', 'Recorded inputs and kernel draws'};
+        'Point and SD grid convergence', 'Recorded inputs and kernel draws', ...
+        'Soot counting efficiency in the kernel'};
     pass = false(size(tests));
     for k = 1:numel(tests)
         tests{k}();
@@ -423,8 +425,8 @@ end
     end
 
     function support_rule()
-        ds = logspace(log10(14.1), log10(964.7), ...
-            ceil(128*log10(964.7/14.1))+1).';
+        ds = logspace(log10(14), log10(960), ...
+            ceil(128*log10(960/14))+1).';
         o = observation(voltage(ds*1e-9), ones(size(ds)));
         rho = @(dm) 510*(dm/100e-9).^(-0.65);
         [g, rule] = INV.GRID_RULE(o, cfg, rho);
@@ -438,14 +440,14 @@ end
         near(g.edges{1}(1), p(first-1), 1e-10);
         check(abs(log10(rule.support_centers_nm(2)/16800)) <= 1/cfg.grid.points_per_decade, ...
             'Soft x-ray support must lie within one cell of 16.8 um.');
-        near(rule.window_band_m(1), 14.1e-9, 1e-23);
-        near(rule.above_window_band_m, [964.7, 1400]*1e-9, 1e-21);
+        near(rule.window_band_m(1), 14e-9, 1e-23);
+        near(rule.above_window_band_m, [960, 1400]*1e-9, 1e-21);
         check(g.edges{1}(end) > 1400, 'The reporting cap must not truncate the kernel.');
         c = cfg;
         c.si.report.d_floor_nm = 20e-9;
         [gf, rf] = INV.GRID_RULE(o, c, rho);
         near(gf.elements, g.elements, 0);
-        near(rf.article_floor_m, 14.1e-9, 1e-23);
+        near(rf.article_floor_m, 14e-9, 1e-23);
         near(rf.window_band_m(1), 20e-9, 0);
     end
 
@@ -566,6 +568,113 @@ end
             'Inconsistent recorded speed must warn.');
     end
 
+    function c = soot_load(mode, model, table_file)
+        % Loading the example through a JSON overlay in a temporary folder
+        folder = tempname; mkdir(folder);
+        raw = struct('extends', file);
+        raw.cpc.efficiency_model = model;
+        raw.scan_response.enabled = false;
+        if strcmp(model, 'soot_fit')
+            raw.cpc.unity_bound_max_deficit = 0.10;
+            raw.cpc.internal_equivalent_length_m = 0.25;
+        else
+            raw.cpc.unity_bound_min_diameter_nm = 1;
+            raw.cpc.unity_bound_max_deficit = 0.10;
+        end
+        raw.cpc.unity_bound_citation = 'Synthetic bound for QA only';
+        if strcmp(model, 'table')
+            % Digest-checked table file, the deficit bound keeps the amplitude check
+            raw.cpc.efficiency_file = table_file;
+            raw.cpc.efficiency_file_sha256 = UTILS.FILE_SHA256(table_file);
+        end
+        d = data;
+        d.scan.counting_flow_lpm = 0.3;
+        d.scan.aerosol_material_class = 'low_organic_carbon_soot';
+        if ~isempty(mode), d.scan.cpc_detector_mode = mode; end
+        fid = fopen(fullfile(folder, 'soot.json'), 'wb');
+        fwrite(fid, jsonencode(raw), 'char');
+        fclose(fid);
+        c = UTILS.LOAD_MAIN_INV_CONFIG(fullfile(folder, 'soot.json'), d, ...
+            struct(), struct('TestFixture', true));
+        rmdir(folder, 's');
+    end
+
+    function soot_kernel()
+        g = INV.Grid({[15, 22, 40]});
+        o = observation(voltage(22e-9), 1);
+        nodes = reshape(g.elements, 1, []);
+        unity = soot_load('', 'unity');
+        base = INV.KERNEL_1D(g, o, unity, imp, draw);
+        % Kernel equals the manual product with a fixed draw
+        for mode = {'2nm', '7nm'}
+            c = soot_load(mode{1}, 'soot_fit');
+            entry = c.cpc.soot_fit.mode_sets{strcmp(cellfun(@(x) x.detector_mode, ...
+                c.cpc.soot_fit.mode_sets, 'UniformOutput', false), mode{1})};
+            ratio = triangle_quantile(0.3, entry.diameter_scale_min_1, ...
+                entry.diameter_scale_mode_1, entry.diameter_scale_max_1)/ ...
+                entry.diameter_scale_mode_1;
+            d = draw;
+            d.cpc_diameter_scale_1 = ratio;
+            for amplitude = [1, 0.95, 0.9]
+                d.cpc_scale_1 = amplitude;
+                [a, meta] = INV.KERNEL_1D(g, o, c, imp, d);
+                eta = INV.CPC_EFF(nodes*1e-9, c, d);
+                % Soot_fit carries the amplitude, the kernel applies it once
+                near(a, base.*eta, 1e-13*max(abs(base(:))));
+                near(meta.components.cpc.amplitude_1, amplitude, 0);
+            end
+            d_unit = d;
+            d_unit.cpc_scale_1 = 1;
+            near(a, 0.9*INV.KERNEL_1D(g, o, c, imp, d_unit), 1e-13*max(abs(a(:))));
+            near(meta.components.cpc.diameter_scale_1, ...
+                entry.diameter_scale_mode_1*ratio, 1e-14);
+            check(strcmp(meta.components.cpc.detector_mode, mode{1}), ...
+                'Per-scan detector mode.');
+        end
+        % The table model applies the amplitude draw once, in the kernel
+        folder = tempname; mkdir(folder);
+        guard = onCleanup(@() rmdir(folder, 's'));
+        table_file = fullfile(folder, 'table.csv');
+        fid = fopen(table_file, 'w');
+        fprintf(fid, ['diameter_nm,efficiency' newline]);
+        fprintf(fid, ['%.10g,%.10g' newline], [5, 0.2; 12, 0.6; 25, 0.9; 100, 1].');
+        fclose(fid);
+        ct = soot_load('2nm', 'table', table_file);
+        d_t = draw;
+        d_t.cpc_scale_1 = 1;
+        a_t1 = INV.KERNEL_1D(g, o, ct, imp, d_t);
+        d_t.cpc_scale_1 = 0.9;
+        a_t9 = INV.KERNEL_1D(g, o, ct, imp, d_t);
+        near(a_t9, 0.9*a_t1, 1e-13*max(abs(a_t1(:))));
+        near(a_t1, base.*INV.CPC_EFF(nodes*1e-9, ct), 1e-13*max(abs(base(:))));
+        % An omitted draw gives the central scale of the mode
+        c = soot_load('2nm', 'soot_fit');
+        [~, meta] = INV.KERNEL_1D(g, o, c, imp, draw);
+        near(meta.components.cpc.diameter_scale_1, ...
+            c.cpc.soot_fit.mode_sets{1}.diameter_scale_mode_1, 0);
+        % Draw limits through the real kernel
+        top = c.cpc.soot_fit.mode_sets{1}.diameter_scale_max_1/ ...
+            c.cpc.soot_fit.mode_sets{1}.diameter_scale_mode_1;
+        d = draw;
+        d.cpc_diameter_scale_1 = top;
+        INV.KERNEL_1D(g, o, c, imp, d);
+        d.cpc_diameter_scale_1 = 1.01*top;
+        expect(@() INV.KERNEL_1D(g, o, c, imp, d), 'sootMosaic:CPC_EFF:EfficiencyDraw');
+        for bad = {NaN, Inf}
+            d.cpc_diameter_scale_1 = bad{1};
+            expect(@() INV.KERNEL_1D(g, o, c, imp, d), 'sootMosaic:KERNEL_1D:Draw');
+        end
+        d = draw;
+        d.cpc_scale_1 = 0.89;
+        expect(@() INV.KERNEL_1D(g, o, c, imp, d), 'sootMosaic:CPC_EFF:EfficiencyDraw');
+        d.cpc_scale_1 = 0.9;
+        INV.KERNEL_1D(g, o, c, imp, d);
+        % A scan without a recorded mode stops
+        c = soot_load('', 'soot_fit');
+        expect(@() INV.KERNEL_1D(g, o, c, imp, draw), ...
+            'sootMosaic:CPC_EFF:UnrecordedDetectorMode');
+    end
+
     function out = direct(dm, v, charges)
         shape = size(dm);
         dm = dm(:);
@@ -589,6 +698,16 @@ end
         v = cfg.si.scan.dma_sheath_flow_lpm*log(geom.dma_outer_radius_m/ ...
             geom.dma_inner_radius_m)./(2*pi*geom.dma_length_m*z);
     end
+end
+
+function s = triangle_quantile(u, lo, mode, hi)
+% Quantile of the triangular prior of a diameter scale
+cut = (mode - lo)/(hi - lo);
+if u < cut
+    s = lo + sqrt(u*(hi - lo)*(mode - lo));
+else
+    s = hi - sqrt((1 - u)*(hi - lo)*(hi - mode));
+end
 end
 
 function o = observation(voltage_v, volume)

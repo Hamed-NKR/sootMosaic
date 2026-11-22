@@ -34,7 +34,13 @@ function result = PEAK_FIT(obs, grid, cfg, impactor, options)
 %         ...variance.floor_counts) unless count_variance_counts2 is given,...
 %         ...a function of the fitted bin counts that returns the bin...
 %         ...variances (counts^2). The observation must carry the export...
-%         ...representation
+%         ...representation. Diagonal fits of a reduced observation under...
+%         ...the soot_fit efficiency read efficiency_replaced, applied once...
+%         ...and for the kernel_draw in force (omitted means nominal);...
+%         ...export-space fits read values. variance_space, export or...
+%         ...replacement, states the space of the variance_function result...
+%         ...for such an observation. Export variances are multiplied by F^2...
+%         ...and replacement variances need variance_draw equal to the stored draw
 % Outputs:
 %     result: One-population CMD and GSD, conditional intervals, observed...
 %         ...and model window GM, evidence-inversion CMD check, whole-grid...
@@ -63,7 +69,7 @@ allowed = {'kernel_draw', 'raw_observation', 'variance_function', ...
     'reduction_validated_1', 'charge_setting_known_1', ...
     'profile_check_1', 'bootstrap_max_count', 'raw_counts_count', ...
     'distribution_covariance_cm6_inv', 'evidence_inversion', ...
-    'reduction_model'};
+    'reduction_model', 'variance_space', 'variance_draw'};
 if ~isstruct(options) || ~isscalar(options) || ...
         any(~ismember(fieldnames(options), allowed))
     fail('Options', 'Unknown peak option.');
@@ -87,7 +93,7 @@ if exported
     end
     context.whitener = export_whitener(meta, start.latent_cm3_inv);
 else
-    v1 = variance_result(raw, cfg, options, [], kind);
+    v1 = variance_result(raw, cfg, options, [], kind, obs);
     context.variance = variance_vector(v1, kind, numel(y));
 end
 if ~isempty(meta.reduction_cm3_inv_count_inv)
@@ -126,7 +132,7 @@ if ~first_weighted.converged_1
 end
 v2 = v1;
 if strcmp(kind, 'poisson')
-    v2 = variance_result(raw, cfg, options, first_weighted.expected, kind);
+    v2 = variance_result(raw, cfg, options, first_weighted.expected, kind, obs);
 end
 if exported
     weighted_context.whitener = ...
@@ -299,6 +305,7 @@ elseif strcmp(o.route, 'B') && o.reduced && ...
         strcmp(o.quantity, 'dN/dlog10Da') && strcmp(o.unit, 'cm^-3')
     kind = 'gaussian';
     a = distribution_rows(o, g);
+    y = efficiency_values(o, c, draw);
 elseif strcmp(o.route, 'B') && o.reduced && ...
         strcmp(o.quantity, 'dN/dlog10Dm') && strcmp(o.unit, 'cm^-3') && ...
         isfield(o, 'mcc_on') && islogical(o.mcc_on) && isscalar(o.mcc_on)
@@ -308,6 +315,7 @@ elseif strcmp(o.route, 'B') && o.reduced && ...
     end
     if o.mcc_on
         a = distribution_rows(o, g);
+        y = efficiency_values(o, c, draw);
     elseif isfield(opt, 'reduction_model')
         [a, meta, raw] = export_space(o, g, c, imp, opt, meta);
         meta.tail_allowed_1 = ...
@@ -329,6 +337,7 @@ elseif strcmp(o.route, 'B') && o.reduced && ...
         end
         d = 1./response;
         a = full.*d;
+        y = efficiency_values(o, c, draw);
         meta.reduction_cm3_inv_count_inv = d;
         meta.tail_allowed_1 = ...
             isequal(get_option(opt, ...
@@ -344,6 +353,27 @@ else
     fail('Route', 'Unsupported correction state or observation quantity.');
 end
 meta.kind = kind;
+end
+
+function y = efficiency_values(o, c, draw)
+% Diagonal fits read the channels with the counter efficiency of CPC_EFF in
+% place of the software array, applied once and for the draw in force
+y = o.values(:);
+% Under soot_fit the replaced channels are required, applied once for this draw
+if isfield(o, 'efficiency_replaced')
+    if ~isequal(get_option(o, 'efficiency_replaced_applied', false), true) || ...
+            ~isequal(get_option(o, 'efficiency_replaced_applications', 0), 1)
+        fail('Efficiency', 'The efficiency factor must be applied exactly once.');
+    end
+    if ~isequaln(efficiency_draw_key(o.efficiency_draw), ...
+            efficiency_draw_key(draw))
+        fail('Efficiency', 'The stored efficiency draw differs from the draw in force.');
+    end
+    y = o.efficiency_replaced(:);
+elseif isfield(c, 'cpc') && isfield(c.cpc, 'efficiency_model') && ...
+        strcmp(c.cpc.efficiency_model, 'soot_fit')
+    fail('Efficiency', 'Under soot_fit the observation must carry efficiency_replaced.');
+end
 end
 
 function [a, meta, raw] = export_space(o, g, c, imp, opt, meta)
@@ -429,7 +459,7 @@ end
 a = sparse((1:numel(d))', ids, 1, numel(d), g.Ne);
 end
 
-function r = variance_result(raw, cfg, opt, expected, kind)
+function r = variance_result(raw, cfg, opt, expected, kind, obs)
 if isfield(opt, 'distribution_covariance_cm6_inv')
     covariance = opt.distribution_covariance_cm6_inv;
     r = struct('n_scans', 1, 'variance_mean_cm6_inv', diag(covariance), ...
@@ -448,6 +478,32 @@ else
 end
 if ~isstruct(r) || ~isscalar(r) || ~isfield(r, 'n_scans') || r.n_scans ~= 1
     fail('Variance', 'Require a variance result for one scan.');
+end
+r = replacement_variance(r, opt, obs, kind);
+end
+
+function r = replacement_variance(r, opt, obs, kind)
+% Variance of efficiency-replaced channels, in the space of the values
+if ~strcmp(kind, 'gaussian') || ~isfield(obs, 'efficiency_replaced') || ...
+        isfield(opt, 'distribution_covariance_cm6_inv')
+    return
+end
+space = get_option(opt, 'variance_space', '');
+if strcmp(space, 'export')
+    if ~isfield(r, 'variance_mean_cm6_inv') || ...
+            numel(r.variance_mean_cm6_inv) ~= numel(obs.efficiency_factor)
+        fail('Variance', 'Require one export variance per observation row.');
+    end
+    % A diagonal variance transforms with the square of F (cm-6)
+    r.variance_mean_cm6_inv = r.variance_mean_cm6_inv(:).* ...
+        obs.efficiency_factor(:).^2;
+elseif strcmp(space, 'replacement')
+    if ~isequaln(efficiency_draw_key(get_option(opt, 'variance_draw', ...
+            struct())), efficiency_draw_key(obs.efficiency_draw))
+        fail('Efficiency', 'The variance was built for another efficiency draw.');
+    end
+else
+    fail('Variance', 'State variance_space as export or replacement.');
 end
 end
 

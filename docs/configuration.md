@@ -155,6 +155,16 @@ choice uses direct raster rendering.
 | `inputs.record_ids` | Campaign | Database record ids to read, empty for all |
 | `observation.dead_time_unit` | Campaign | `unknown` keeps the nominal bin exposure, `microsecond` sets the live time to the bin time less the dead time |
 | `scan.cpc_detector_mode` | Campaign, data, configuration | Counter detector mode text, from the database run header when it holds one |
+| `scan.aerosol_material_class` | Campaign, data, configuration | Material class of the aerosol, `low_organic_carbon_soot` for the `soot_fit` curve |
+| `cpc.efficiency_model` | Configuration | `unity`, `soot_fit` or `table` |
+| `cpc.efficiency_file`, `cpc.efficiency_file_sha256` | Configuration | Table file with two columns, `diameter_nm` and `efficiency`, and its digest, read by `table` only |
+| `cpc.internal_equivalent_length_m` | Configuration | Equivalent tube length of the losses inside the counter, required by `soot_fit` on measured data |
+| `cpc.unity_bound_max_deficit`, `cpc.unity_bound_citation` | Configuration | Deficit bound and its source, read by `unity` and `soot_fit` |
+| `cpc.deficit_profile`, `cpc.deficit_ramp_top_nm` | Configuration | Size-dependent deficit, `none`, `rising_above_join` or `falling_from_join`, and the diameter where the ramp ends |
+| `cpc.operating_temperature_range_deg_c`, `cpc.operating_pressure_range_kpa` | Configuration | Ambient range of the counter, checked on measured data by `soot_fit` |
+| `cpc.soot_fit.citation`, `cpc.soot_fit.material_condition`, `cpc.soot_fit.join_tolerance_1` | Configuration | Source text, required material class and the largest lift of the curve below the join |
+| `cpc.soot_fit.mode_sets` | Configuration | List with one entry per detector mode. Fields are `detector_mode`, `eq1_b_1`, `eq1_d1_nm`, `eq1_d2_nm`, `reference_seed_d50_nm`, `sibling_seed_d50_nm`, `diameter_scale_min_1`, `diameter_scale_mode_1`, `diameter_scale_max_1` and `join_diameter_nm` |
+| `observation.route_b_software_efficiency_file`, `observation.route_b_software_efficiency_file_sha256` | Campaign | Software counter efficiency array of a route B export and its digest, required under `soot_fit` |
 
 `opts.RequiredPaths` lists required input keys for the calling stage.
 Resolved International System of Units (SI) values are in `cfg_inv.si` when the

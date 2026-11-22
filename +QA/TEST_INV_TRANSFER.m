@@ -26,7 +26,9 @@ try
     tests = {@dma_nondiffusing, @dma_geometry, @dma_diffusion, ...
         @dma_flows, @aac_branches, @aac_width_transmission, ...
         @aac_scales, @aac_state, @aac_limited, @tube_losses, ...
-        @internal_losses, @cpc_unity, @refusals, @recorded_inputs};
+        @internal_losses, @cpc_unity, @refusals, @recorded_inputs, ...
+        @soot_curve, @soot_loss, @soot_sd, @soot_draw, @soot_refusals, ...
+        @table_model};
     names = {'DMA area and log FWHM', 'DMA geometry at each flow ratio', ...
         'DMA diffusion width and independent convolution', ...
         'DMA sheath and unequal flows', 'AAC deposition branches', ...
@@ -34,7 +36,11 @@ try
         'AAC recorded gas state', 'AAC limited trajectories', ...
         'Tube penetration and leading coefficient', ...
         'Software paths and DMA proxy', 'CPC sourced efficiency bound', ...
-        'Input refusals', 'recorded transfer inputs'};
+        'Input refusals', 'recorded transfer inputs', ...
+        'Soot counting efficiency curve and join', ...
+        'Soot internal losses and flags', 'Soot diameter-scale prior sd', ...
+        'Soot diameter-scale draw', 'Soot efficiency refusals', ...
+        'Tabulated counting efficiency'};
     pass = false(size(tests));
     for k = 1:numel(tests)
         tests{k}();
@@ -305,6 +311,337 @@ end
         end
     end
 
+    function [c, folder] = soot_cfg(edit_raw, edit_data, measured)
+        % Loading the example through a JSON overlay in a temporary folder.
+        % A synthetic fixture is declared to the loader, measured runs are not
+        if nargin < 3, measured = false; end
+        folder = tempname; mkdir(folder);
+        raw = struct('extends', config_file);
+        raw.cpc.efficiency_model = 'soot_fit';
+        raw.cpc.unity_bound_max_deficit = 0.10;
+        raw.cpc.unity_bound_citation = 'Synthetic deficit bound for QA only';
+        raw.cpc.internal_equivalent_length_m = 0.25;
+        d = data;
+        d.scan.counting_flow_lpm = 0.3;
+        d.scan.cpc_detector_mode = '2nm';
+        d.scan.aerosol_material_class = 'low_organic_carbon_soot';
+        if nargin > 0 && ~isempty(edit_raw), raw = edit_raw(raw); end
+        if nargin > 1 && ~isempty(edit_data), d = edit_data(d); end
+        write_config(fullfile(folder, 'soot.json'), raw);
+        c = UTILS.LOAD_MAIN_INV_CONFIG(fullfile(folder, 'soot.json'), d, ...
+            struct(), struct('TestFixture', ~measured));
+        rmdir(folder, 's');
+    end
+
+    function modes = example_modes()
+        raw = jsondecode(fileread(config_file));
+        modes = raw.cpc.soot_fit.mode_sets;
+    end
+
+    function soot_curve()
+        % Eq. 1 against the printed cut points of Weber et al. (2023)
+        cases = [0.92, 1.2, 5.9, 3.2, 8.0, 19.0; 0.93, 1.4, 5.9, 3.6, 8.7, 19.7; ...
+            1.0, 2, 0.1, 4.1, 4.6, 12.3];
+        for j = 1:size(cases, 1)
+            p = cases(j, :);
+            near([eq1_quantile(p(1), p(2), p(3), p(4), 0.5), ...
+                eq1_quantile(p(1), p(2), p(3), p(4), 0.9)], p(5:6), 0.15);
+        end
+        near(eq1_quantile(0.92, 1.2, 5.9, 3.2, 0.5), 7.881, 5e-4);
+        near(eq1_quantile(0.93, 1.4, 5.9, 3.6, 0.9), 19.657, 5e-4);
+        % The adopted entries at the central scale of each mode
+        c = soot_cfg();
+        e2 = c.cpc.soot_fit.mode_sets{1};
+        e7 = c.cpc.soot_fit.mode_sets{2};
+        d50 = eq1_quantile(1, e2.eq1_b_1, e2.eq1_d1_nm, e2.eq1_d2_nm, 0.5);
+        d90 = eq1_quantile(1, e2.eq1_b_1, e2.eq1_d1_nm, e2.eq1_d2_nm, 0.9);
+        near([d50, d90], [8.8512, 17.1747], 1e-3);
+        near([e2.diameter_scale_mode_1*[d50, d90], ...
+            e7.diameter_scale_mode_1*[d50, d90]], ...
+            [4.5286, 8.7871, 14.409, 27.959], 1e-3);
+        % The activation reported by CPC_EFF is the joined Eq. 1 curve
+        d = [5, 8, 14, 20, 29, 30, 60]*1e-9;
+        [~, info] = INV.CPC_EFF(d, c);
+        s = info.diameter_scale_1;
+        near(s, e2.diameter_scale_mode_1, 0);
+        a = @(x) max(0, 1 - e2.eq1_b_1./(1 + exp((x/s - e2.eq1_d1_nm)/e2.eq1_d2_nm)));
+        expected = a(d*1e9)./a(30);
+        expected(d >= 30e-9) = 1;
+        near(info.activation, expected, 1e-12);
+        % Continuity at the join and monotone bounded efficiency
+        sets = {'none', 'rising_above_join', 'falling_from_join'};
+        rng(7, 'twister');
+        for mode = {'2nm', '7nm'}
+            em = c.cpc.soot_fit.mode_sets{strcmp(cellfun(@(x) x.detector_mode, ...
+                c.cpc.soot_fit.mode_sets, 'UniformOutput', false), mode{1}) };
+            scales = [em.diameter_scale_min_1, em.diameter_scale_mode_1, ...
+                em.diameter_scale_max_1, em.diameter_scale_min_1 + ...
+                rand(1, 20)*(em.diameter_scale_max_1 - em.diameter_scale_min_1)];
+            for ik = 1:numel(sets)
+                cp = soot_cfg(@(r) set_nested(r, {'cpc', 'deficit_profile'}, ...
+                    sets{ik}), @(x) set_nested(x, {'scan', 'cpc_detector_mode'}, ...
+                    mode{1}));
+                join = em.join_diameter_nm*1e-9;
+                for s_value = scales
+                    for g = [1, 0.9]
+                        draw_k = struct('cpc_diameter_scale_1', ...
+                            s_value/em.diameter_scale_mode_1, 'cpc_scale_1', g);
+                        below = INV.CPC_EFF(join*(1 - 1e-12), cp, draw_k);
+                        at = INV.CPC_EFF(join, cp, draw_k);
+                        check(abs(below/at - 1) < 1e-9, 'Curve continuity at the join.');
+                    end
+                end
+            end
+        end
+        grid_d = logspace(0, 3, 2000)*1e-9;
+        for s_value = [e2.diameter_scale_min_1, e2.diameter_scale_max_1]
+            eta = INV.CPC_EFF(grid_d, c, struct('cpc_diameter_scale_1', ...
+                s_value/e2.diameter_scale_mode_1));
+            check(all(diff(eta) >= -1e-14) && all(eta >= 0 & eta <= 1), ...
+                'Efficiency must rise within zero and one.');
+        end
+        % A join well below the activation tail is refused
+        modes = example_modes();
+        modes(1).join_diameter_nm = 20;
+        c = soot_cfg(@(r) set_nested(r, {'cpc', 'soot_fit', 'mode_sets'}, modes));
+        expect(@() INV.CPC_EFF(d, c), 'CPC_EFF:JoinStep', '');
+    end
+
+    function soot_loss()
+        c = soot_cfg();
+        d = [10, 14, 20, 30, 40, 100]*1e-9;
+        [eta, info] = INV.CPC_EFF(d, c);
+        sc = c.si.scan;
+        p = INV.PENETRATION(d, sc.dma_temperature_deg_c, ...
+            sc.dma_pressure_kpa, sc.counting_flow_lpm, c, 'tube', 0.25);
+        near(info.internal_penetration, p, 1e-14);
+        above = d >= 30e-9;
+        near(eta(above), p(above), 1e-12);
+        check(~info.internal_loss_flag && ~info.approximation && ...
+            info.provisional_cpc_curve, 'Soot_fit info flags.');
+        check(all(info.extrapolated == (d < info.diameter_scale_1*4.25e-9)), ...
+            'Extrapolation flag.');
+        check(strcmp(info.detector_mode, '2nm') && ...
+            info.unity_margin_ratio == 0.10 && info.deficit_bound == 0.10, ...
+            'Mode and deficit in info.');
+        zero = soot_cfg(@(r) set_nested(r, {'cpc', 'internal_equivalent_length_m'}, 0));
+        [eta0, info0] = INV.CPC_EFF(d, zero);
+        near(eta0, info0.activation, 0);
+        check(info0.internal_loss_flag, 'Zero length must set the flag.');
+        % Unity and table models never read the key
+        unity = soot_cfg(@(r) set_nested(set_nested(set_nested(set_nested(r, ...
+            {'cpc', 'efficiency_model'}, 'unity'), ...
+            {'cpc', 'unity_bound_min_diameter_nm'}, 1), ...
+            {'cpc', 'unity_bound_max_deficit'}, 0.02), ...
+            {'cpc', 'internal_equivalent_length_m'}, NaN));
+        check(isempty(unity.cpc.internal_equivalent_length_m), 'Key stays empty.');
+        near(INV.CPC_EFF(d, unity), ones(size(d)), 0);
+    end
+
+    function soot_sd()
+        c = soot_cfg();
+        e = c.cpc.soot_fit.mode_sets{1};
+        d = [14, 20, 25, 30, 40]*1e-9;
+        [eta, info] = INV.CPC_EFF(d, c);
+        near(info.eta_sd(1), 0.036965, 5e-4);
+        near(info.eta_sd(2), 0.00802, 3e-4);
+        near(info.eta_sd(4:5), [0, 0], 0);
+        % Monte Carlo over the triangular prior with fixed seed
+        rng(11, 'twister');
+        n = 1e5;
+        u = rand(n, 1);
+        cut = (e.diameter_scale_mode_1 - e.diameter_scale_min_1)/ ...
+            (e.diameter_scale_max_1 - e.diameter_scale_min_1);
+        s = zeros(n, 1);
+        lo = u < cut;
+        range = e.diameter_scale_max_1 - e.diameter_scale_min_1;
+        s(lo) = e.diameter_scale_min_1 + sqrt(u(lo)*range* ...
+            (e.diameter_scale_mode_1 - e.diameter_scale_min_1));
+        s(~lo) = e.diameter_scale_max_1 - sqrt((1 - u(~lo))*range* ...
+            (e.diameter_scale_max_1 - e.diameter_scale_mode_1));
+        sd = zeros(1, 3);
+        act = @(x) max(0, 1 - e.eq1_b_1./(1 + exp((x - e.eq1_d1_nm)/e.eq1_d2_nm)));
+        for j = 1:3
+            values = info.internal_penetration(j)*act(d(j)*1e9./s)./ ...
+                act(e.join_diameter_nm./s);
+            sd(j) = std(values, 1);
+        end
+        near(sd, info.eta_sd(1:3), 1e-3);
+        check(all(eta > 0), 'Positive efficiency.');
+    end
+
+    function soot_draw()
+        c = soot_cfg();
+        e = c.cpc.soot_fit.mode_sets{1};
+        d = 20e-9;
+        [~, info] = INV.CPC_EFF(d, c);
+        near(info.diameter_scale_1, e.diameter_scale_mode_1, 0);
+        ratio = e.diameter_scale_max_1/e.diameter_scale_mode_1;
+        [~, info] = INV.CPC_EFF(d, c, struct('cpc_diameter_scale_1', ratio));
+        near(info.diameter_scale_1, e.diameter_scale_max_1, 1e-12);
+        [~, info] = INV.CPC_EFF(d, c, struct('cpc_diameter_scale_1', ...
+            e.diameter_scale_min_1/e.diameter_scale_mode_1));
+        near(info.diameter_scale_1, e.diameter_scale_min_1, 1e-12);
+        bad = {1.01*ratio, 0.99*e.diameter_scale_min_1/e.diameter_scale_mode_1, ...
+            NaN, Inf, -1, 0, [1 2]};
+        for ik = 1:numel(bad)
+            expect(@() INV.CPC_EFF(d, c, struct('cpc_diameter_scale_1', bad{ik})), ...
+                'CPC_EFF:EfficiencyDraw', '');
+        end
+        expect(@() INV.CPC_EFF(d, c, 1), 'CPC_EFF:InvalidDraw', '');
+        % The amplitude draw acts at every diameter, inside the bound only
+        wide = [10, 20, 30, 60]*1e-9;
+        [eta_1, info_1] = INV.CPC_EFF(wide, c);
+        [eta_9, info_9] = INV.CPC_EFF(wide, c, struct('cpc_scale_1', 0.9));
+        near(eta_9, 0.9*eta_1, 1e-14);
+        near(info_9.eta_sd, 0.9*info_1.eta_sd, 1e-14);
+        near(info_9.amplitude_1, 0.9, 0);
+        for ik = 1:numel({0.89, 1.01, NaN, Inf, -1, [1 1]})
+            values = {0.89, 1.01, NaN, Inf, -1, [1 1]};
+            expect(@() INV.CPC_EFF(d, c, struct('cpc_scale_1', values{ik})), ...
+                'CPC_EFF:EfficiencyDraw', '');
+        end
+        % Unity ignores both draw fields
+        unity = soot_cfg(@(r) set_nested(set_nested(set_nested(r, ...
+            {'cpc', 'efficiency_model'}, 'unity'), ...
+            {'cpc', 'unity_bound_min_diameter_nm'}, 1), ...
+            {'cpc', 'internal_equivalent_length_m'}, NaN));
+        near(INV.CPC_EFF(wide, unity, struct('cpc_scale_1', 0.9)), ones(size(wide)), 0);
+    end
+
+    function soot_refusals()
+        d = [14, 20, 40]*1e-9;
+        edit = @(path, value) @(r) set_nested(r, path, value);
+        id = 'CPC_EFF:';
+        expect(@() INV.CPC_EFF(d, soot_cfg(edit({'cpc', 'efficiency_model'}, 'power'))), ...
+            [id 'InvalidModel'], '');
+        expect(@() INV.CPC_EFF(d, soot_cfg(edit({'cpc', 'efficiency_file'}, 'x.csv'))), ...
+            [id 'InvalidModel'], '');
+        for mode = {'Custom', '2NM', '2 nm'}
+            c = soot_cfg([], @(x) set_nested(x, {'scan', 'cpc_detector_mode'}, mode{1}));
+            expect(@() INV.CPC_EFF(d, c), [id 'UnknownDetectorMode'], '');
+        end
+        c = soot_cfg([], @(x) rmfield_scan(x, 'cpc_detector_mode'));
+        expect(@() INV.CPC_EFF(d, c), [id 'UnrecordedDetectorMode'], '');
+        modes = example_modes();
+        invalid = {'eq1_b_1', 0; 'eq1_d2_nm', 0; 'reference_seed_d50_nm', 0; ...
+            'sibling_seed_d50_nm', 0; 'diameter_scale_min_1', 0.6; ...
+            'diameter_scale_max_1', 0.4; 'join_diameter_nm', 0};
+        for ik = 1:size(invalid, 1)
+            m = modes;
+            m(1).(invalid{ik, 1}) = invalid{ik, 2};
+            c = soot_cfg(edit({'cpc', 'soot_fit', 'mode_sets'}, m));
+            expect(@() INV.CPC_EFF(d, c), [id 'InvalidParameters'], '');
+        end
+        c = soot_cfg(edit({'cpc', 'soot_fit', 'join_tolerance_1'}, 0));
+        expect(@() INV.CPC_EFF(d, c), [id 'InvalidParameters'], '');
+        % Nonfinite entry values never pass the loader
+        for name = {'eq1_d1_nm', 'reference_seed_d50_nm'}
+            raw = struct('extends', config_file);
+            raw.cpc.soot_fit.mode_sets = modes;
+            text = regexprep(jsonencode(raw), ['(?<="' name{1} '":)[^,}]*'], ...
+                '1e999', 'once');
+            folder = tempname; mkdir(folder);
+            fid = fopen(fullfile(folder, 'bad.json'), 'wb');
+            fwrite(fid, text, 'char');
+            fclose(fid);
+            dd = data;
+            caught = '';
+            try
+                UTILS.LOAD_MAIN_INV_CONFIG(fullfile(folder, 'bad.json'), dd);
+            catch err
+                caught = err.identifier;
+            end
+            rmdir(folder, 's');
+            check(startsWith(caught, 'sootMosaic:'), 'Nonfinite entry must not load.');
+        end
+        m = modes;
+        m(1).diameter_scale_mode_1 = 0.5217;
+        c = soot_cfg(edit({'cpc', 'soot_fit', 'mode_sets'}, m));
+        expect(@() INV.CPC_EFF(d, c), [id 'ScaleMismatch'], '');
+        c = soot_cfg([], @(x) rmfield_scan(x, 'aerosol_material_class'));
+        expect(@() INV.CPC_EFF(d, c), [id 'MaterialOutsideCondition'], '');
+        c = soot_cfg([], @(x) set_nested(x, {'scan', 'aerosol_material_class'}, 'organic_rich'));
+        expect(@() INV.CPC_EFF(d, c), [id 'MaterialOutsideCondition'], '');
+        c = soot_cfg(edit({'cpc', 'unity_bound_max_deficit'}, NaN));
+        expect(@() INV.CPC_EFF(d, c), [id 'UncharacterizedEfficiency'], '');
+        c = soot_cfg(edit({'cpc', 'unity_bound_citation'}, NaN));
+        expect(@() INV.CPC_EFF(d, c), [id 'UncharacterizedEfficiency'], '');
+        % Deficit profiles
+        c = soot_cfg(edit({'cpc', 'deficit_profile'}, 'sideways'));
+        expect(@() INV.CPC_EFF(d, c), [id 'InvalidModel'], '');
+        r15 = @(r) set_nested(set_nested(r, {'cpc', 'deficit_profile'}, ...
+            'rising_above_join'), {'cpc', 'unity_bound_max_deficit'}, NaN);
+        expect(@() INV.CPC_EFF(d, soot_cfg(r15)), [id 'InvalidModel'], '');
+        % A run is measured unless the loader was told it reads a fixture, with
+        % or without a time stamp, and then needs loss and gas state
+        for stamped = [false, true]
+            data_edit = @(x) x;
+            if stamped
+                data_edit = @(x) set_nested(x, {'scan', 'timestamp'}, ...
+                    '01/03/2024 12:00:00');
+            end
+            c = soot_cfg(edit({'cpc', 'internal_equivalent_length_m'}, NaN), ...
+                data_edit, true);
+            expect(@() INV.CPC_EFF(d, c), [id 'UnrecordedInternalLoss'], '');
+            c = soot_cfg(edit({'cpc', 'internal_equivalent_length_m'}, 0), ...
+                data_edit, true);
+            [~, info] = INV.CPC_EFF(d, c);
+            check(info.internal_loss_flag, 'Zero length is accepted and flagged.');
+            c = soot_cfg([], @(x) set_nested(data_edit(x), ...
+                {'scan', 'dma_pressure_kpa'}, 70), true);
+            expect(@() INV.CPC_EFF(d, c), [id 'OperatingCondition'], '');
+            c = soot_cfg([], @(x) set_nested(data_edit(x), ...
+                {'scan', 'dma_temperature_deg_c'}, 40), true);
+            expect(@() INV.CPC_EFF(d, c), [id 'OperatingCondition'], '');
+            c = soot_cfg([], @(x) set_nested(data_edit(x), ...
+                {'scan', 'dma_pressure_kpa'}, 99), true);
+            INV.CPC_EFF(d, c);
+        end
+        % The same cases under a declared fixture load and run
+        c = soot_cfg(edit({'cpc', 'internal_equivalent_length_m'}, NaN));
+        [~, info] = INV.CPC_EFF(d, c);
+        check(info.internal_loss_flag, 'A fixture without a length is flagged.');
+        c = soot_cfg([], @(x) set_nested(x, {'scan', 'dma_pressure_kpa'}, 70));
+        INV.CPC_EFF(d, c);
+        % Diameters
+        c = soot_cfg();
+        for bad = {0, -1e-9, NaN, Inf, []}
+            expect(@() INV.CPC_EFF(bad{1}, c), [id 'OutsideRange'], '');
+        end
+    end
+
+    function table_model()
+        folder = tempname; mkdir(folder);
+        guard = onCleanup(@() rmdir(folder, 's'));
+        file = fullfile(folder, 'table.csv');
+        write_table(file, [5, 0.2; 10, 0.6; 20, 0.9; 50, 1]);
+        digest = UTILS.FILE_SHA256(file);
+        tbl = @(f, h) @(r) set_nested(set_nested(set_nested(r, {'cpc', 'efficiency_model'}, ...
+            'table'), {'cpc', 'efficiency_file'}, f), {'cpc', 'efficiency_file_sha256'}, h);
+        c = soot_cfg(tbl(file, digest));
+        d = [7, 15, 30]*1e-9;
+        [eta, info] = INV.CPC_EFF(d, c);
+        expected = interp1(log([5, 10, 20, 50]), [0.2, 0.6, 0.9, 1], log(d*1e9));
+        near(eta, expected, 1e-14);
+        check(strcmp(info.file_sha256, digest), 'Digest in info.');
+        id = 'CPC_EFF:';
+        expect(@() INV.CPC_EFF(d, soot_cfg(tbl(file, ['0' digest(2:end)]))), ...
+            [id 'DigestMismatch'], '');
+        expect(@() INV.CPC_EFF(d, soot_cfg(tbl(fullfile(folder, 'none.csv'), digest))), ...
+            [id 'InvalidModel'], '');
+        expect(@() INV.CPC_EFF([4, 20]*1e-9, c), [id 'OutsideRange'], '');
+        expect(@() INV.CPC_EFF(60e-9, c), [id 'OutsideRange'], '');
+        bad = {[5, 0.2; 5, 0.4; 20, 0.9], [0, 0.2; 10, 0.6], [-5, 0.2; 10, 0.6], ...
+            [5, 0.2; 10, 1.2], [10, 0.6; 5, 0.2]};
+        for ik = 1:numel(bad)
+            f = fullfile(folder, sprintf('bad%d.csv', ik));
+            write_table(f, bad{ik});
+            expect(@() INV.CPC_EFF(d, soot_cfg(tbl(f, UTILS.FILE_SHA256(f)))), ...
+                [id 'InvalidTable'], '');
+        end
+    end
+
     function recorded_inputs()
         dma = {'dma_aerosol_flow_lpm', 'dma_sheath_flow_lpm', ...
             'dma_excess_flow_lpm', 'dma_temperature_deg_c', 'dma_pressure_kpa'};
@@ -395,6 +732,32 @@ eta = 1 - 5.50*x.^(2/3) + 3.77*x + 0.814*x.^(4/3);
 mask = x >= 0.007;
 eta(mask) = 0.819*exp(-11.5*x(mask)) + ...
     0.0975*exp(-70.1*x(mask)) + 0.0325*exp(-179*x(mask));
+end
+
+function q = eq1_quantile(plateau, b, d1, d2, level)
+% Diameter at which Eq. 1 of Weber et al. (2023) reaches a given efficiency (nm)
+q = d1 + d2*log(b/(plateau - level) - 1);
+end
+
+function r = set_nested(r, path, value)
+if isscalar(path)
+    r.(path{1}) = value;
+else
+    if ~isfield(r, path{1}), r.(path{1}) = struct(); end
+    r.(path{1}) = set_nested(r.(path{1}), path(2:end), value);
+end
+end
+
+function x = rmfield_scan(x, name)
+x.scan = rmfield(x.scan, name);
+end
+
+function write_table(file, rows)
+fid = fopen(file, 'w');
+check(fid >= 0, 'Cannot write synthetic table.');
+cleanup = onCleanup(@() fclose(fid));
+fprintf(fid, 'diameter_nm,efficiency\n');
+fprintf(fid, '%.10g,%.10g\n', rows.');
 end
 
 function near(actual, expected, tolerance)
