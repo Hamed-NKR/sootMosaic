@@ -132,11 +132,11 @@ end
         o = observation(n);
         c = cfg;
         c.scan_response.enabled = true;
-        c.si.scan.up_time_s = 15;
-        c.si.scan.low_hold_s = 1;
-        c.si.scan.high_hold_s = 2;
         c.si.scan.delay_s = 0.35;
-        o.time_s = (0:n-1)'*0.02;
+        % The 600 bins start at 14 s of the count array, after the column...
+        %     ...transit of 8.9 s, the delay and 18 mixing times
+        o.history = command_history();
+        o.time_s = 14+(0:n-1)'*0.02;
         o.bin_time_s = 0.02;
         o.sample_volume_cm3 = linspace(0.6, 1.4, n)';
         [a, full_info] = INV.KERNEL_1D(g, o, c, imp, draw);
@@ -164,9 +164,9 @@ end
         o = observation(n);
         c = cfg;
         c.scan_response.enabled = true;
-        c.si.scan.up_time_s = 15;
         c.si.scan.delay_s = 0.35;
-        o.time_s = (0:n-1)'*0.02;
+        o.history = command_history();
+        o.time_s = 14+(0:n-1)'*0.02;
         o.bin_time_s = 0.02;
         groups = arrayfun(@(s) s:min(n, s+4), 1:5:n, 'UniformOutput', false);
         full = INV.KERNEL_1D(g, o, c, imp, draw, struct('row_groups', {groups}));
@@ -191,6 +191,15 @@ end
             struct('row_groups', {{1:11}})), 'sootMosaic:kernel_product:Groups');
         expect(@() INV.KERNEL_1D(g, o, cfg, imp, draw, ...
             struct('coordinates', 'rho_dm')), 'sootMosaic:KERNEL_1D:Options');
+    end
+
+    function h = command_history()
+        % Voltage command of a count array of 30 s, a low hold of 10 s, a...
+        %     ...ramp of 18 s from 10 V to 10 kV and a high hold of 2 s
+        h = struct('scan_mode', 'wide_range', 'history_source', 'synthetic', ...
+            'count_duration_s', 30, 'ramp_start_s', 10, ...
+            'ramp_duration_s', 18, 'low_hold_s', 10, 'high_hold_s', 2, ...
+            'voltage_low_v', 10, 'voltage_high_v', 10000);
     end
 
     function g = grid_1d()
@@ -232,6 +241,8 @@ data.instruments = struct('impactor_nozzle_cm', 0.071, 'impactor_flow_lpm', 0.3)
 data.penetration.tubes = {struct('id', 'synthetic zero external path', ...
     'length_m', 0, 'bore_mm', 4, 'flow_lpm', 0.3)};
 cfg = UTILS.LOAD_MAIN_INV_CONFIG(file, data);
+cfg.dma_scan.split_length_cm = [];
+cfg.dma_scan.tee_length_cm = [];
 cfg.cpc.unity_bound_citation = 'Synthetic bound for QA only';
 cfg.cpc.unity_bound_max_deficit = 0.02;
 cfg.si.cpc.unity_bound_max_deficit = 0.02;

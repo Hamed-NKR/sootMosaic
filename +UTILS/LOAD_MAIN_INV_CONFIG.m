@@ -224,6 +224,9 @@ for k = 1:numel(rows)
     if strcmp(row.type, 'list of objects')
         validate_children(value, p, rows);
     end
+    if strcmp(p, 'uncertainty.kernel_term_ranges')
+        validate_kernel_terms(value);
+    end
     cfg = put_path(cfg, strsplit(p, '.'), value);
     record.code = code;
     record.effective_code = effective;
@@ -493,6 +496,11 @@ if isnumeric(value)
         fail('InvalidSource', ['Selected number is outside its bounds: ' row.path]);
     end
 end
+% The bound on the uncovered response is a share below one, [0, 1)
+if strcmp(row.path, 'dma_scan.uncovered_response_max_1') && ...
+        isnumeric(value) && any(value(:) >= 1)
+    fail('InvalidSource', ['Selected number must lie below one: ' row.path]);
+end
 if isfield(row, 'length') && numel(value) ~= row.length
     fail('InvalidSource', ['Selected vector has the wrong length: ' row.path]);
 end
@@ -501,6 +509,54 @@ if isfield(row, 'allowed')
     if ~iscell(allowed), allowed = num2cell(allowed); end
     if ~any(cellfun(@(x) isequaln(x, value), allowed))
         fail('InvalidSource', ['Selected value is not allowed: ' row.path]);
+    end
+end
+end
+
+function validate_kernel_terms(values)
+% Checking the parameters of the drawn kernel terms. A common mask of the...
+    % ...covered voltage history needs a finite support, so the fields that...
+    % ...move it take a distribution of finite support only, uniform,...
+    % ...truncated_normal with stated limits, or trapezoid for...
+    % ...delay_offset_s. This is a project constraint, DEFAULTS.md section 5
+history = {'dma_sheath_scale_1', 'dma_aerosol_scale_1', 'tau_s_s', ...
+    'delay_offset_s'};
+for k = 1:numel(values)
+    term = values{k};
+    if ~isfield(term, 'field') || ~isfield(term, 'distribution'), continue; end
+    field = term.field;
+    p = [];
+    if isfield(term, 'parameters'), p = double(term.parameters(:)'); end
+    label = ['uncertainty.kernel_term_ranges term ' field];
+    if any(strcmp(field, history))
+        if strcmp(term.distribution, 'normal')
+            fail('InvalidSource', [label ' takes a bounded distribution. ' ...
+                'A plain normal has no finite support, so the bins its ' ...
+                'draws reach cannot be masked. Give uniform limits, or ' ...
+                'truncated_normal with [parent_mean, parent_sd, lower, ' ...
+                'upper] at stated ' ...
+                'physical limits.']);
+        end
+        bounded = {'uniform', 'truncated_normal'};
+        if strcmp(field, 'delay_offset_s'), bounded{end+1} = 'trapezoid'; end %#ok<AGROW>
+        if ~any(strcmp(term.distribution, bounded))
+            fail('InvalidSource', [label ' needs ' strjoin(bounded, ', ') '.']);
+        end
+    end
+    switch term.distribution
+        case 'uniform'
+            valid = numel(p) == 2 && p(1) < p(2);
+        case 'truncated_normal'
+            valid = numel(p) == 4 && p(2) > 0 && p(3) < p(4);
+        case 'trapezoid'
+            valid = numel(p) == 4 && p(1) <= p(2) && p(3) <= p(4) && ...
+                p(1) + p(3) < p(2) + p(4);
+        otherwise
+            valid = true;
+    end
+    if ~valid
+        fail('InvalidSource', [label ' has parameters that do not fit ' ...
+            'its distribution.']);
     end
 end
 end

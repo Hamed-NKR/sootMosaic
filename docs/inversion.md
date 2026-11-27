@@ -50,6 +50,18 @@ For database CSV input, export `CatenaDataRecord`, `CatenaHeaderRecord`, and
 `CatenaDeviceRecord` as same-named CSV files with column headers.
 Set `inputs.database_reader` to `csv` and `inputs.csv_fallback_dir` to their directory.
 
+Only database records of the wide-range scan mode are read, a record of the
+normal mode is listed as excluded. The reader returns the
+times of the count array (`count_duration_s`, `ramp_start_s`,
+`ramp_duration_s` and both holds) and the column transit time.
+`dma_scan.model` selects how the transit enters the kernel, the laminar
+lag by default. The reader also returns the tube length of the run header,
+the tube whose transit the recorded delay holds. With the tube segments of
+`dma_scan` set, the part before the make-up tee runs at the classifier
+aerosol flow and the delay grows accordingly. The scan
+clock and the delay are described in `config/main_inv/DEFAULTS.md`,
+section 5.
+
 Supply recorded scan settings and campaign dilution to the loader.
 SMPS scans require `scan.counting_flow_lpm`.
 Select SASS row handling with `aac_1d.row_operation`.
@@ -385,8 +397,10 @@ Poisson counts from a phantom on a finer grid than the one inverted, inverts the
 and checks whether the 95 percent intervals hold the true values. The rows cover
 in-window statistics on smooth and structured phantoms, kernel error, grid and
 kernel-draw convergence, noise bias, regularization accuracy, predictive checks,
-above-window bounds, row grouping and the nuisance fit. A row whose code is not
-available yet states its inputs and acceptance rule and is reported as pending.
+above-window bounds, row grouping, the nuisance fit and the recorded scan clock,
+once over the plug transit and once through the laminar column.
+A row whose code is not available yet states its inputs and acceptance rule and
+is reported as pending.
 
 ```matlab
 QA.TEST_INV_COVERAGE                    % smoke subset, 3 draws

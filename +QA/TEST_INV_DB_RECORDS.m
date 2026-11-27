@@ -55,8 +55,8 @@ end
         near(r.scans{1}.dead_time.values, [0; 1; 0; 2]);
         near(r.scans{1}.timing_scale_s, 0.001);
         near(r.scans{3}.timing_scale_s, 1);
-        near(r.scans{1}.data.scan.up_time_s, 0.08);
-        near(r.scans{3}.data.scan.up_time_s, 0.08);
+        near(r.scans{1}.data.scan.count_duration_s, 0.08);
+        near(r.scans{3}.data.scan.count_duration_s, 0.08);
         expect(@() INV.READ_SMPS_DB('', with_series(cfg, '1,,3,5')), ...
             'READ_SMPS_DB:UndocumentedBlob');
     end
@@ -82,7 +82,9 @@ end
             s.bin_time_s, s.voltage_low_v, s.voltage_high_v], ...
             [4, 0.6, 0.005, 0.02, 10, 100]);
         check(s.mcc_on && ~s.dlc_on);
-        near(s.up_time_s, 0.08);
+        near([s.count_duration_s, s.ramp_start_s, s.ramp_duration_s], ...
+            [0.08, 0.02, 0.04]);
+        check(strcmp(s.scan_mode, 'wide_range'));
         check(short.scan.run_id == 1 && ~isempty(short.scan.run_header));
         check(any(strcmp(short.scan.flags, 'Incomplete raw record.')));
     end
@@ -115,13 +117,13 @@ end
                 want = full3;
                 if x.record_id == 4, want = full4; end
                 check(x.expected_length == 4 && x.timing_scale_s == 0.001);
-                near(x.scan.data.scan.up_time_s, 0.08);
+                near(x.scan.data.scan.count_duration_s, 0.08);
                 check(isequaln(x.counts_partial, want.counts_partial));
                 check(x.counts_length == want.counts_length);
             end
             if any(ids{1} == 6)
                 check(isscalar(r.scans) && r.scans{1}.timing_scale_s == 1);
-                near(r.scans{1}.data.scan.up_time_s, 0.08);
+                near(r.scans{1}.data.scan.count_duration_s, 0.08);
             else
                 check(isempty(r.scans));
             end
@@ -198,6 +200,14 @@ end
         c.mode = 'smps_1d';
         c.smps_1d.route = 'A';
         c.scan.dilution_factor = 20;
+        % The scan of 80 ms is shorter than any column transit or mixing...
+        %     ...time, so its bins take the commanded voltage without mixing...
+        %     ...and without delay, and all four stay in the observation
+        c.dma_scan.model = 'static';
+        c.dma_scan.split_length_cm = [];
+        c.dma_scan.tee_length_cm = [];
+        c.scan_response.enabled = false;
+        scan.data.scan.delay_s = 0;
         nominal = INV.OBSERVATION(scan, c);
         check(nominal.provisional && ~nominal.dead_time.used_in_exposure);
         near(nominal.sample_volume_cm3, 0.005*ones(4, 1));
@@ -224,6 +234,14 @@ end
         c.mode = 'smps_1d';
         c.smps_1d.route = 'A';
         c.scan.dilution_factor = 20;
+        % The scan of 80 ms is shorter than any column transit or mixing...
+        %     ...time, so its bins take the commanded voltage without mixing...
+        %     ...and without delay, and all four stay in the observation
+        c.dma_scan.model = 'static';
+        c.dma_scan.split_length_cm = [];
+        c.dma_scan.tee_length_cm = [];
+        c.scan_response.enabled = false;
+        scan.data.scan.delay_s = 0;
         c.observation.dead_time_unit = 'microsecond';
         late = scan;
         late.dead_time.values(2) = 20000;
@@ -270,11 +288,11 @@ data_names = {'id', 'timestamp', 'dataIndex', 'parentId', 'tLow', 'tUp', ...
     'countsData', 'deadTimeData', 'timeDelayAdjustment', 'd50', 'isValid', ...
     'neutralizerXray', 'detectorInletFlow', 'hvPolarity', 'dilution', ...
     'name', 'description', 'aerosolRH', 'aerosolTemp', ...
-    'Detector Counting Flow (L/min)'};
+    'Detector Counting Flow (L/min)', 'wideRangeScanMode'};
 base = {1, '2024-03-01T12:00:00.000Z', 1, 1, 20, 80, 20, 40, 10, 100, ...
     9, 50, 4, 0.6, 24, 99, 1.9e-5, 7e-8, 0.005, 10, 1000, ...
     '1,3,5,7,', '0,1,0,2,', 0, 900, 1, 1, 0.9, 'Negative', 2, ...
-    '', '', '', '', 0.3};
+    '', '', '', '', 0.3, 1};
 rows = repmat({base}, 6, 1);
 counts = {first_counts, '2,4,6,8', '9,9', '', '1,2,3', '2,4,6,8'};
 dead = {'0,1,0,2,', '0,0,0,0', '0,0', '', '0,1,0,2', '0,0,0,0'};

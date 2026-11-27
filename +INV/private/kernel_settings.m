@@ -3,7 +3,10 @@ function [c, d] = kernel_settings(cfg, draw, caller)
 % ----------------------------------------------------------------------- %
 % Method: Sipkens et al. (2020, part I, Eqs. 23 and 28).
 % Inputs are resolved settings and dimensionless draw multipliers; tau is (s)
-% and the AAC temperature offset is (K).
+% and the AAC temperature offset is (K). The delay offset (s) takes the...
+%     ...mean of its term in uncertainty.kernel_term_ranges, the best...
+%     ...estimate of a bounded quantity (GUM, JCGM 100:2008, 4.3.7 and...
+%     ...4.3.8), and is zero without a term.
 c = cfg;
 d = struct('dma_aerosol_scale_1', 1, 'dma_sheath_scale_1', 1, ...
     'dma_excess_scale_1', 1, 'aac_sample_scale_1', 1, ...
@@ -14,7 +17,19 @@ d = struct('dma_aerosol_scale_1', 1, 'dma_sheath_scale_1', 1, ...
     'diffusing_1', true, 'aac_temperature_offset_k', 0, ...
     'aac_pressure_scale_1', 1, 'aac_transmission_scale_1', 1, ...
     'dma_sizing_scale_1', 1, 'amplitude_scale_1', 1, ...
-    'cpc_diameter_scale_1', 1);
+    'cpc_diameter_scale_1', 1, 'delay_offset_s', 0);
+% Mean of a declared delay offset term
+terms = {};
+if isfield(cfg, 'uncertainty') && isfield(cfg.uncertainty, 'kernel_term_ranges')
+    terms = cfg.uncertainty.kernel_term_ranges;
+end
+if isstruct(terms), terms = num2cell(terms); end
+for k = 1:numel(terms)
+    if strcmp(terms{k}.field, 'delay_offset_s')
+        [~, info] = bounded_term(terms{k});
+        d.(terms{k}.field) = info.mean;
+    end
+end
 if ~isstruct(draw) || ~isscalar(draw)
     error(['sootMosaic:' caller ':Draw'], 'Require a scalar kernel draw.');
 end
@@ -44,6 +59,22 @@ if d.cpc_scale_1 > 1 || ~islogical(d.diffusing_1) || ~isscalar(d.diffusing_1) ||
         ~isnumeric(d.tau_s_s) || ~isreal(d.tau_s_s) || ...
         ~isscalar(d.tau_s_s) || ~isfinite(d.tau_s_s) || d.tau_s_s < 0
     error(['sootMosaic:' caller ':Draw'], 'Invalid efficiency, diffusion or mixing draw.');
+end
+if ~isnumeric(d.delay_offset_s) || ~isscalar(d.delay_offset_s) || ...
+        ~isfinite(d.delay_offset_s)
+    error(['sootMosaic:' caller ':Draw'], 'Invalid delay offset draw.');
+end
+% An excess flow that stands in for the sheath flow of a closed sheath...
+    % ...loop (cfg.stand_ins) follows each drawn sheath flow, so the sample...
+    % ...flow stays the aerosol flow. A recorded excess flow keeps its own scale
+if isfield(cfg, 'stand_ins') && isstruct(cfg.stand_ins) && ...
+        isfield(cfg.stand_ins, 'dma_excess_flow_lpm') && ...
+        strcmp(cfg.stand_ins.dma_excess_flow_lpm, 'dma_sheath_flow_lpm')
+    if d.dma_excess_scale_1 ~= 1
+        error(['sootMosaic:' caller ':Draw'], ['The excess flow stands in ' ...
+            'for the sheath flow of a closed loop and takes no draw of its own.']);
+    end
+    d.dma_excess_scale_1 = d.dma_sheath_scale_1;
 end
 flows = {'dma_aerosol', 'dma_sheath', 'dma_excess', 'aac_sample', 'aac_sheath'};
 for k = 1:numel(flows)

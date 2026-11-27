@@ -10,7 +10,9 @@ function report = TEST_INV_KERNEL()
 % Method: Sipkens et al. (2020, part I, Sec. 2.2, Eqs. 23 and 28);
 %     ...Chen et al. (2024, Eqs. 2, 5, 22-26, 36-39);
 %     ...Collins et al. (2002, Eqs. 9-14); grid and impactor rules of...
-%     ...config/main_inv/DEFAULTS.md, sections 7 and 12. The checks cover...
+%     ...config/main_inv/DEFAULTS.md, sections 7 and 12, and the scan...
+%     ...clock of its section 5 against counts generated in the test from...
+%     ...a transit average integrated numerically. The checks cover...
 %     ...grid mechanics and conditional amplitude. Refits of the...
 %     ...distribution and regularization with N, GM and GSD posterior...
 %     ...comparisons are outside this test.
@@ -35,6 +37,9 @@ try
     data.penetration.tubes = {struct('id', 'synthetic zero external path', ...
         'length_m', 0, 'bore_mm', 4, 'flow_lpm', 0.3)};
     cfg = UTILS.LOAD_MAIN_INV_CONFIG(file, data);
+    % The synthetic scans record no tube to the counter
+    cfg.dma_scan.split_length_cm = [];
+    cfg.dma_scan.tee_length_cm = [];
     % Declaring a synthetic efficiency characterization for these fixtures
     cfg.cpc.unity_bound_citation = 'Synthetic bound for QA only';
     cfg.cpc.unity_bound_max_deficit = 0.02;
@@ -54,7 +59,8 @@ try
         @quadrature, @travel, @interval_operator, @step_fit, ...
         @desmearing, @exposure_order, @scan_cmd, @tandem_integral, ...
         @aac_marginal, @support_rule, @convergence, @refusals_and_draws, ...
-        @soot_kernel, @tight_table_support};
+        @soot_kernel, @tight_table_support, @recorded_command, ...
+        @bin_convergence, @forward_counts, @closed_loop_excess};
     names = {'Grid centers boundaries and widths', 'Partial density mask', ...
         'Reduced observation refusal', 'Hand forward distribution', ...
         'Lognormal independent quadrature and two refinements', ...
@@ -66,7 +72,11 @@ try
         'Impactor and charge-dependent grid support', ...
         'Point and SD grid convergence', 'Recorded inputs and kernel draws', ...
         'Soot counting efficiency in the kernel', ...
-        'Support search with a table that covers only the response'};
+        'Support search with a table that covers only the response', ...
+        'Recorded command, one path, draw envelope, streamed rows', ...
+        'Bin integral of the recorded command converges', ...
+        'Independent detector-clock counts, recovery and stretched-ramp bias', ...
+        'Closed-loop excess flow follows the drawn sheath flow'};
     pass = false(size(tests));
     for k = 1:numel(tests)
         tests{k}();
@@ -270,6 +280,11 @@ end
         o.bin_time_s = 1;
         o.history_edges_s = (0:3).';
         o.history_voltage_v = o.voltage_v;
+        % Explicit cells are steady before the first one only when declared
+        expect(@() INV.KERNEL_1D(g, o, steady_config(), imp, ...
+            struct('charge_e', 1, 'diffusing_1', false, 'tau_s_s', 1)), ...
+            'sootMosaic:KERNEL_1D:History');
+        o.history_initial_steady_1 = true;
         c = cfg;
         c.scan_response.enabled = true;
         c.si.scan.delay_s = 1;
@@ -309,6 +324,7 @@ end
                 o.bin_time_s = dt;
                 o.history_edges_s = (0:n)'*dt;
                 o.history_voltage_v = o.voltage_v;
+                o.history_initial_steady_1 = true;
                 [a, meta] = INV.KERNEL_1D(g, o, c, imp, d);
                 % Integrating constant source cells using Chen et al....
                 %     ...(2024, Eqs. 2 and 5) and a steady initial history
@@ -511,6 +527,37 @@ end
     function result = unstable_value(g, source)
         result = stable_statistic(g, source);
         result.value = result.value + result.sd*(g.Ne/32);
+    end
+
+    function closed_loop_excess()
+        % An excess flow that stands in for the sheath flow of a closed loop...
+        %     ...follows each drawn sheath flow, so the aerosol over sample...
+        %     ...flow of the kernel stays one at the low ends, inside and at...
+        %     ...the high ends of the example flow terms, at 2.5/0.3 and...
+        %     ...15/0.3 L/min. A recorded excess flow keeps its own scale, so...
+        %     ...the low ends at 2.5/0.3 L/min give 0.285/0.235
+        g = INV.Grid({[50, 100, 200]});
+        o = observation(voltage(100e-9), 1);
+        c = cfg;
+        c.stand_ins = struct('dma_excess_flow_lpm', 'dma_sheath_flow_lpm');
+        for sheath = [2.5, 15]
+            c.si.scan.dma_sheath_flow_lpm = sheath/60000;
+            c.si.scan.dma_excess_flow_lpm = sheath/60000;
+            for pair = [0.98, 0.95; 0.99, 0.97; 1.02, 1.05]'
+                d = struct('charge_e', 1, 'diffusing_1', false, ...
+                    'dma_sheath_scale_1', pair(1), 'dma_aerosol_scale_1', pair(2));
+                [~, meta] = INV.KERNEL_1D(g, o, c, imp, d);
+                check(meta.draw.dma_excess_scale_1 == pair(1) && ...
+                    abs(meta.components.aerosol_over_sample_flow_1-1) < 1e-12, ...
+                    'The closed loop keeps the sample flow.');
+            end
+        end
+        d = struct('charge_e', 1, 'diffusing_1', false, ...
+            'dma_sheath_scale_1', 0.98, 'dma_aerosol_scale_1', 0.95);
+        [~, meta] = INV.KERNEL_1D(g, o, cfg, imp, d);
+        near(meta.components.aerosol_over_sample_flow_1, 0.285/0.235, 1e-12);
+        d = struct('dma_excess_scale_1', 1.01);
+        expect(@() INV.KERNEL_1D(g, o, c, imp, d), 'sootMosaic:KERNEL_1D:Draw');
     end
 
     function refusals_and_draws()
@@ -822,6 +869,320 @@ end
         proxy = INV.PENETRATION(dm, 296.15, 101325, 0.3/60000, cfg, 'dma_proxy');
         out = out.*internal.*proxy.*INV.CPC_EFF(dm, cfg)./(1+(dm/imp.d50_m).^9);
         out = reshape(out, shape);
+    end
+
+    function c = steady_config()
+        % Configuration of the three explicit cells of one second each
+        c = cfg;
+        c.scan_response.enabled = true;
+        c.si.scan.delay_s = 1;
+        c.si.scan.bin_time_s = 1;
+    end
+
+    function recorded_command()
+        % Count array of 60 s in bins of 0.1 s, a low hold of 14 s, a ramp...
+        %     ...of 40 s from 100 V to 3 kV and a high hold of 6 s, delay 1 s
+        g = midpoint_grid(40, 400, 60);
+        d = struct('charge_e', 1, 'diffusing_1', false);
+        [on, c] = command_observation(0.1, true, 'plug_transit_average');
+        [off, c_off] = command_observation(0.1, false, 'plug_transit_average');
+        volume = pi*(0.01961^2-0.00937^2)*0.44369;
+        transit = volume/(2.8/60000);
+        % One mask for every draw, here over the mixing times 0.233 s to...
+        %     ...0.39 s of the configured terms
+        check(on.masked_bins == 167 && off.masked_bins == 99 && ...
+            on.mask.envelope.mixing_max_s == 0.39 && ...
+            on.mask.uncovered_response_max_1 == 1e-8, 'Mask of the envelope.');
+        % Streamed and unstreamed rows agree to the rounding of the operator
+        [a, meta] = INV.KERNEL_1D(g, on, c, imp, d);
+        b = INV.KERNEL_1D(g, on, c, imp, d, struct('row_block_bins', 90));
+        near(b, a, 1e-10*max(abs(a(:))));
+        check(strcmp(meta.timing.transit_model, 'plug_transit_average') && ...
+            meta.timing.uncovered_max_1 <= 1e-8 && ...
+            ~meta.timing.initial_steady_1, 'Covered at the recorded settings.');
+        near(meta.timing.column_transit_s, transit, 1e-12);
+        near(meta.timing.tau_v_s, 40/log(30), 1e-12);
+        near(meta.timing.source_edges_s([1, end]), [transit; 60], 1e-12);
+        near(meta.timing.tp_s, 1-0.233, 1e-12);
+        % The response before the cells is left out of a row, never added
+        sums = full(sum(meta.operator_1, 2));
+        check(all(sums <= 1+1e-9) && all(sums >= 1-1e-8-1e-9), 'Row sums.');
+        % Response off is the same path without mixing. Its rows equal...
+        %     ...those of the response with zero mixing, and a second delay...
+        %     ...would move them by ten bins
+        d0 = d;
+        d0.tau_s_s = 0;
+        a_on = INV.KERNEL_1D(g, on, c, imp, d0);
+        [a_off, meta_off] = INV.KERNEL_1D(g, off, c_off, imp, d);
+        [~, at] = ismember(on.record_bins, off.record_bins);
+        check(all(at > 0) && meta_off.timing.tp_s == 1, 'Common bins.');
+        near(a_on, a_off(at, :), 1e-12*max(abs(a_off(:))));
+        check(max(max(abs(a_on(11:end, :)-a_off(at(1:end-10), :)))) > ...
+            0.1*max(abs(a_off(:))), 'Shifted rows differ.');
+        b_off = INV.KERNEL_1D(g, off, c_off, imp, d, struct('row_block_bins', 90));
+        near(b_off, a_off, 1e-10*max(abs(a_off(:))));
+        % The longest mixing time of the envelope keeps every bin covered,...
+        %     ...a longer one and an undeclared flow draw are refused
+        d1 = d;
+        d1.tau_s_s = 0.39;
+        [~, meta] = INV.KERNEL_1D(g, on, c, imp, d1);
+        check(meta.timing.uncovered_max_1 > 0 && ...
+            meta.timing.uncovered_max_1 <= 1e-8, 'Upper mixing time.');
+        d1.tau_s_s = 0.45;
+        expect(@() INV.KERNEL_1D(g, on, c, imp, d1), ...
+            'sootMosaic:KERNEL_1D:DrawEnvelope');
+        % Draws far outside the envelope are refused as such, a mixing...
+        %     ...time above the delay of 1 s and flows near zero
+        d1.tau_s_s = 5;
+        expect(@() INV.KERNEL_1D(g, on, c, imp, d1), ...
+            'sootMosaic:KERNEL_1D:DrawEnvelope');
+        d1.tau_s_s = 0.233;
+        d1.dma_sheath_scale_1 = 1e-6;
+        d1.dma_excess_scale_1 = 1e-6;
+        d1.dma_aerosol_scale_1 = 1e-6;
+        expect(@() INV.KERNEL_1D(g, on, c, imp, d1), ...
+            'sootMosaic:KERNEL_1D:DrawEnvelope');
+        d2 = d;
+        d2.dma_sheath_scale_1 = 0.97;
+        d2.dma_excess_scale_1 = 0.97;
+        expect(@() INV.KERNEL_1D(g, on, c, imp, d2), ...
+            'sootMosaic:KERNEL_1D:DrawEnvelope');
+        % With the flow term declared the mask covers the draw, and the...
+        %     ...transit time follows its flows
+        terms = {struct('field', 'dma_sheath_scale_1', 'level', 'campaign', ...
+            'distribution', 'uniform', 'parameters', [0.95, 1.05])};
+        [wide, c_wide] = command_observation(0.1, true, ...
+            'plug_transit_average', [], terms);
+        near(wide.mask.longest_transit_s, volume/((0.95*2.5+0.3)/60000), 1e-12);
+        [~, meta] = INV.KERNEL_1D(g, wide, c_wide, imp, d2);
+        near(meta.timing.column_transit_s, ...
+            volume/((0.97*2.5+0.3)/60000), 1e-12);
+        check(meta.timing.uncovered_max_1 <= 1e-8, 'Declared flow draw.');
+        % Scan of 120 s in bins of 0.02 s, holds of 12 s, response off. A...
+        %     ...sheath draw of 0.9973305 lengthens the transit from 8.8638 s...
+        %     ...to 8.885 s. The center of the first bin, 8.89 s, stays...
+        %     ...covered, a quarter of its interval from 8.88 s does not
+        [first, c_first] = command_observation(0.02, false, ...
+            'plug_transit_average', [120, 12, 96, 400, 9600]);
+        longer = volume/((0.9973305*2.5+0.3)/60000);
+        check(first.masked_bins == 494 && abs(first.bin_start_s(1)-9.88) < 1e-9 && ...
+            abs(longer-8.885) < 1e-6 && first.classifier_time_s(1) > longer && ...
+            abs((longer+1-first.bin_start_s(1))/0.02-0.25) < 1e-3, ...
+            'First interval a quarter uncovered.');
+        slow = d;
+        slow.dma_sheath_scale_1 = 0.9973305;
+        expect(@() INV.KERNEL_1D(midpoint_grid(90, 110, 2), first, c_first, ...
+            imp, slow), 'sootMosaic:KERNEL_1D:DrawEnvelope');
+        % Without the saved envelope the interval check alone refuses it
+        expect(@() INV.KERNEL_1D(midpoint_grid(90, 110, 2), ...
+            rmfield(first, 'mask'), c_first, imp, slow), ...
+            'sootMosaic:KERNEL_1D:DrawEnvelope');
+        % Bins that reach before the count array, another classifier model,...
+        %     ...a bound outside [0, 1) and mixing without a command
+        early = on;
+        early.time_s = early.time_s-6;
+        expect(@() INV.KERNEL_1D(g, early, c, imp, d), ...
+            'sootMosaic:KERNEL_1D:DrawEnvelope');
+        early = off;
+        early.time_s = early.time_s-6;
+        expect(@() INV.KERNEL_1D(g, early, c_off, imp, d), ...
+            'sootMosaic:KERNEL_1D:DrawEnvelope');
+        other = c;
+        other.dma_scan.model = 'static';
+        expect(@() INV.KERNEL_1D(g, on, other, imp, d), ...
+            'sootMosaic:KERNEL_1D:TransitModel');
+        other = c;
+        other.dma_scan.uncovered_response_max_1 = 1;
+        expect(@() INV.KERNEL_1D(g, on, other, imp, d), ...
+            'sootMosaic:KERNEL_1D:UncoveredResponse');
+        bare = rmfield(on, 'history');
+        expect(@() INV.KERNEL_1D(g, bare, c, imp, d), ...
+            'sootMosaic:KERNEL_1D:History');
+    end
+
+    function bin_convergence()
+        % Counts of a bin of 0.2 s and of 0.4 s against the sum over the...
+        %     ...bins of 0.1 s inside it, as the largest difference over the...
+        %     ...bins relative to the largest count. The source cells are as...
+        %     ...wide as the bins
+        g = midpoint_grid(40, 400, 60);
+        x = lognormal(log10(g.elements), 150, 1.5);
+        widths = [0.1, 0.2, 0.4];
+        gap = zeros(2, 2);
+        for smooth = 1:2
+            d = struct('charge_e', 1, 'diffusing_1', smooth == 1);
+            y = cell(1, 3);
+            bins = cell(1, 3);
+            for j = 1:3
+                [o, c] = command_observation(widths(j), true, ...
+                    'plug_transit_average');
+                y{j} = INV.KERNEL_1D(g, o, c, imp, d)*x;
+                bins{j} = o.record_bins;
+            end
+            % Counts of the bins of 0.1 s on the whole record
+            whole = zeros(600, 1);
+            whole(bins{1}) = y{1};
+            for j = 2:3
+                m = round(widths(j)/widths(1));
+                fine = sum(reshape(whole, m, []), 1)';
+                % Wide bins whose fine bins are all kept
+                use = (bins{j}-1)*m+1 >= bins{1}(1);
+                check(nnz(use) > 0.9*numel(use), 'Most wide bins compare.');
+                gap(smooth, j-1) = max(abs(y{j}(use)-fine(bins{j}(use))))/ ...
+                    max(fine);
+            end
+        end
+        % The diffusing transfer function is smooth, so the difference falls...
+        %     ...at least with the square of the width
+        check(gap(1, 1) < 2e-3 && gap(1, 2) < 1e-2 && ...
+            gap(1, 1) < gap(1, 2)/3, 'Second order with diffusion.');
+        % The nondiffusing triangle has corners, where the difference falls...
+        %     ...with the width without a fixed order
+        check(gap(2, 1) < gap(2, 2) && gap(2, 2) < 3e-2, ...
+            'Falling difference without diffusion.');
+    end
+
+    function forward_counts()
+        % Counts of 2000 cm^-3 in a lognormal at 100 nm, GSD 1.3, generated...
+        %     ...here on the full detector clock of 600 bins of 0.1 s with...
+        %     ...0.5 cm3 each. A bin is the integral over its detector...
+        %     ...interval, by four Gauss points, of the static response of...
+        %     ...singly charged particles at the voltage averaged over the...
+        %     ...transit that ends a delay of 1 s earlier. Command, transit...
+        %     ...time and average are written out here, with 100 V before...
+        %     ...the count array
+        truth = [2000, 100, 1.3];
+        transit = pi*(0.01961^2-0.00937^2)*0.44369/(2.8/60000);
+        tau_r = 40/log(30);
+        primitive = @(t) 100*min(t, 14)+100*tau_r*expm1(min(40, ...
+            max(0, t-14))/tau_r)+3000*max(0, t-54);
+        averaged = @(t) (primitive(t)-primitive(t-transit))/transit;
+        fine = midpoint_grid(30, 450, 600);
+        dm = fine.elements*1e-9;
+        [mu, ~, cc, params] = INV.GAS(296.15, 101325, dm, cfg);
+        z = params.constants.e_c*cc./(3*pi*mu*dm);
+        factor = INV.CHARGE_FRAC(dm, 1, 296.15, 101325, struct('Config', cfg)).* ...
+            INV.PENETRATION(dm, 296.15, 101325, 0.3/60000, cfg, 'internal').* ...
+            INV.PENETRATION(dm, 296.15, 101325, 0.3/60000, cfg, 'dma_proxy').* ...
+            INV.CPC_EFF(dm, cfg)./(1+(dm/imp.d50_m).^9);
+        number = truth(1)*lognormal(log10(fine.elements), truth(2), truth(3))/ ...
+            1000.*fine.dr().*factor;
+        nodes = [-0.861136311594053, -0.339981043584856, ...
+            0.339981043584856, 0.861136311594053];
+        weights = [0.347854845137454, 0.652145154862546, ...
+            0.652145154862546, 0.347854845137454]/2;
+        counts = zeros(600, 1);
+        for j = 1:600
+            for q = 1:4
+                t = (j-0.5)*0.1+0.05*nodes(q);
+                v = averaged(t-1);
+                counts(j) = counts(j)+0.5*weights(q)* ...
+                    sum(number.*INV.TFER_DMA(z, v, 1, cfg));
+            end
+        end
+        [top, peak] = max(counts);
+        check(top > 0 && peak > 200 && peak < 500 && counts(end) < 1e-3*top, ...
+            'The peak lies inside the record.');
+        % The kernel of the recorded command gives back number, median and GSD
+        [o, c] = command_observation(0.1, false, 'plug_transit_average');
+        near(o.sample_volume_cm3, 0.5*ones(numel(o.values), 1), 1e-12);
+        g = midpoint_grid(30, 450, 150);
+        d = struct('charge_e', 1);
+        y = counts(o.record_bins);
+        found = fit_lognormal(g, INV.KERNEL_1D(g, o, c, imp, d), y);
+        check(all(abs(found./truth-1) < 1e-4), ...
+            'Recovered number, median and GSD.');
+        % A ramp stretched from the start to the end of the count array,...
+        %     ...without transit, reads the same counts more than 30 percent...
+        %     ...too large, near the diameter of its voltage in the peak bin
+        stretched = 100*exp(log(30)*o.classifier_time_s/60);
+        old = observation(stretched, o.sample_volume_cm3);
+        biased = fit_lognormal(g, INV.KERNEL_1D(g, old, c, imp, d), y);
+        expected = interp1(log(z), fine.elements, ...
+            log((2.5/60000)*log(0.01961/0.00937)/(2*pi*0.44369* ...
+            stretched(o.record_bins == peak))));
+        check(log(biased(2)/truth(2)) > 0.3 && ...
+            abs(log(biased(2)/expected)) < 0.05 && ...
+            biased(1) < 0.7*truth(1) && biased(3) < 0.95*truth(3), ...
+            'Median, number and width under the stretched ramp.');
+        % The static diagnostic on the right clock still misses the lag
+        [s, c_static] = command_observation(0.1, false, 'static');
+        lagging = fit_lognormal(g, INV.KERNEL_1D(g, s, c_static, imp, d), ...
+            counts(s.record_bins));
+        check(log(lagging(2)/truth(2)) > 0.15 && lagging(2) < biased(2), ...
+            'Median under the static classifier.');
+    end
+
+    function found = fit_lognormal(g, a, y)
+        % Number (cm^-3), median (nm) and GSD of the lognormal whose kernel...
+        %     ...counts lie closest to y in least squares
+        logd = log10(g.elements);
+        shape = @(p) exp(-0.5*((logd-p(1))/exp(p(2))).^2)/(sqrt(2*pi)*exp(p(2)));
+        score = (a'*y)./max(sqrt(sum(a.^2, 1))', realmin);
+        [~, at] = max(score);
+        p = fminsearch(@(p) misfit(a*shape(p), y), [logd(at), log(log10(1.2))], ...
+            optimset('Display', 'off', 'TolX', 1e-10, 'TolFun', 1e-14, ...
+            'MaxIter', 4000, 'MaxFunEvals', 4000));
+        m = a*shape(p);
+        found = [(m'*y)/(m'*m), 10^p(1), 10^exp(p(2))];
+    end
+
+    function value = misfit(m, y)
+        % Squared distance of y from the best multiple of m
+        value = sum((y-m*((m'*y)/(m'*m))).^2);
+    end
+
+    function [o, c] = command_observation(dt, enabled, model, shape, terms)
+        % Route A observation of a count array with a low hold, a ramp and a...
+        %     ...high hold to its end, a delay of 1 s and its resolved...
+        %     ...configuration. shape is the count duration, the low hold and...
+        %     ...the ramp duration (s) with the low and high voltage (V), by...
+        %     ...default 60 s, 14 s, 40 s, 100 V and 3 kV. terms replaces the...
+        %     ...drawn kernel terms of the configuration
+        if nargin < 4 || isempty(shape), shape = [60, 14, 40, 100, 3000]; end
+        n = round(shape(1)/dt);
+        fields = data;
+        fields.scan = rmfield(fields.scan, 'up_time_s');
+        fields.scan.counting_flow_lpm = 0.3;
+        fields.scan.delay_s = 1;
+        fields.scan.bin_time_s = dt;
+        fields.scan.scan_mode = 'wide_range';
+        fields.scan.history_source = 'synthetic';
+        fields.scan.count_duration_s = shape(1);
+        fields.scan.ramp_start_s = shape(2);
+        fields.scan.ramp_duration_s = shape(3);
+        fields.scan.low_hold_s = shape(2);
+        fields.scan.high_hold_s = shape(1)-shape(2)-shape(3);
+        fields.scan.voltage_low_v = shape(4);
+        fields.scan.voltage_high_v = shape(5);
+        c = UTILS.LOAD_MAIN_INV_CONFIG(file, fields);
+        c.cpc.unity_bound_citation = 'Synthetic bound for QA only';
+        c.cpc.unity_bound_max_deficit = 0.02;
+        c.si.cpc.unity_bound_max_deficit = 0.02;
+        c.cpc.unity_bound_min_diameter_nm = 1;
+        c.si.cpc.unity_bound_min_diameter_nm = 1e-9;
+        c.mode = 'smps_1d';
+        c.smps_1d.route = 'A';
+        c.scan_response.enabled = enabled;
+        c.dma_scan.model = model;
+        c.dma_scan.split_length_cm = [];
+        c.dma_scan.tee_length_cm = [];
+        % The declared terms of the case, or the mixing term of the example...
+            % ...alone
+        if nargin > 4
+            c.uncertainty.kernel_term_ranges = terms;
+        else
+            terms = c.uncertainty.kernel_term_ranges;
+            if isstruct(terms), terms = num2cell(terms); end
+            c.uncertainty.kernel_term_ranges = ...
+                terms(cellfun(@(t) strcmp(t.field, 'tau_s_s'), terms));
+        end
+        scan = struct('source_kind', 'smps_database', 'scan_index', 1, ...
+            'flags', {{}}, 'dead_time', struct('values', zeros(n, 1)));
+        scan.channels = struct('values', zeros(n, 1), 'quantity', 'raw counts', ...
+            'time_s', (0:n-1)'*dt);
+        scan.data = fields;
+        o = INV.OBSERVATION(scan, c);
     end
 
     function v = voltage(dm)

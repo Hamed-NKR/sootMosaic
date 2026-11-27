@@ -32,7 +32,10 @@ function [draws, info] = draw_tree(cfg, structure, seed)
 %         ...none (no finite trend among them, the drift factors stay at one)
 % ----------------------------------------------------------------------- %
 % Method: Term levels and ranges of config/main_inv/DEFAULTS.md, section...
-%     ...18. Scale fields multiply and offset fields add across levels....
+%     ...18. Terms of finite support (uniform, truncated_normal and...
+%     ...trapezoid) map their quantile through bounded_term, JCGM...
+%     ...101:2008 (6.4.2, 6.4.4, 6.3.1 and 6.2.2)....
+%     ...Scale fields multiply and offset fields add across levels....
 %     ...The scan multiplier is mean-one lognormal, log c ~...
 %     ...N(-0.5 log(1+t), log(1+t)) with t the fractional variance, so...
 %     ...E[c] = 1 and Var(c) = t. The drift factor exp(b (t_j - t_bar))...
@@ -120,6 +123,8 @@ switch term.distribution
         value = p(1)+u*(p(2)-p(1));
     case 'normal'
         value = p(1)+p(2)*sqrt(2)*erfinv(2*u-1);
+    case {'truncated_normal', 'trapezoid'}
+        value = bounded_term(term, u);
     case 'cpc_deficit'
         % Global counter amplitude, uniform within one minus the bound and one
         delta = cfg.si.cpc.unity_bound_max_deficit;
@@ -155,6 +160,9 @@ switch term.distribution
         z = (u-0.5)*sqrt(12);
     case 'normal'
         z = sqrt(2)*erfinv(2*u-1);
+    case {'truncated_normal', 'trapezoid'}
+        [value, info] = bounded_term(term, u);
+        z = (value-info.mean)/info.sd;
     case 'cpc_deficit'
         z = (0.5-u)*sqrt(12);
     case 'mode_triangle'
