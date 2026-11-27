@@ -143,14 +143,21 @@ if isfield(options, 'peak_fit')
             {'population_test', 'one_population'})) || ...
             ~isfield(peak.population_test, 'resolved_1') || ...
             ~isfield(peak.population_test, 'rejected_1') || ...
-            ~isfield(peak.one_population, 'above_top_fraction_1')
+            ~isstruct(peak.one_population) || ~isscalar(peak.one_population)
         error('sootMosaic:MOMENTS:PeakScreen', ...
             'Require the same-scan PEAK_FIT result.');
     end
-    screen_missing = ~peak.population_test.resolved_1;
+    % The edge screen reads the population fraction above the window top,...
+        % ...and an absent fraction or one that is not a finite number...
+        % ...leaves no screen
+    fraction = NaN;
+    if isfield(peak.one_population, 'above_top_fraction_1')
+        fraction = peak.one_population.above_top_fraction_1;
+    end
+    known = isnumeric(fraction) && isscalar(fraction) && isfinite(fraction);
+    screen_missing = ~peak.population_test.resolved_1 || ~known;
     structured = peak.population_test.rejected_1;
-    edge_limited = peak.one_population.above_top_fraction_1 > ...
-        cfg.moments.edge_fraction_max;
+    edge_limited = known && fraction > cfg.moments.edge_fraction_max;
 end
 withheld = screen_missing || structured || edge_limited;
 if withheld, interval(2:3, :) = NaN; end

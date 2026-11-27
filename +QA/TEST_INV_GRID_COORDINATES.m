@@ -19,7 +19,7 @@ try
     rho = @(dm) 510*(dm/100e-9).^(-0.65);
     tests = {@union_support, @identical_scans, @aerodynamic_grid, ...
         @density_grid, @separated_extents, @differing_states, @grid_refusals, @convergence_masks, ...
-        @fixed_comparison, @convergence_refusals};
+        @fixed_comparison, @convergence_refusals, @limited_trajectory_span};
     names = {'Union of the supports of two scans', ...
         'Identical scans give the single-scan grid', ...
         'Aerodynamic grid mask follows the density bounds', ...
@@ -29,7 +29,8 @@ try
         'Multi-scan refusals', ...
         'Caller and coordinate masks on refined and extended grids', ...
         'Fixed comparison coordinates reach every evaluation', ...
-        'Convergence option refusals'};
+        'Convergence option refusals', ...
+        'Limited-trajectory AAC span follows its own support'};
     pass = false(size(tests));
     for k = 1:numel(tests)
         tests{k}();
@@ -280,6 +281,49 @@ end
             'sootMosaic:GRID_CONVERGE:Mask');
         expect(@() INV.GRID_CONVERGE(g, evaluate, cfg, struct('coordinates', ...
             'rho_dm', 'mask', @(gg) true(3, 1))), 'sootMosaic:GRID_CONVERGE:Mask');
+    end
+
+    function limited_trajectory_span()
+        % Tavakoli and Olfert (2013, Eqs. 9 and 11) reach zero at...
+            % ...tau/tau_set of about 0.8998847 and 1.1004363 for radii...
+            % ...0.056/0.060 m and flow ratio 0.1, not at 1 -/+ 0.1
+        c = cfg;
+        c.transfer.aac.model = 'tavakoli2013_limited_trajectory';
+        geom = c.si.geometry;
+        radius_ratio = (geom.aac_inner_radius_m/geom.aac_outer_radius_m)^2;
+        ratio = 0.3/3;
+        rate = 4*(geom.aac_outer_radius_m^2-geom.aac_inner_radius_m^2)/ ...
+            ((1+ratio)*(geom.aac_inner_radius_m+geom.aac_outer_radius_m)^2);
+        ends = [log((1+ratio-ratio*(1-radius_ratio))/(ratio+radius_ratio)), ...
+            -log(radius_ratio)]/rate;
+        near(ends, [0.8998847, 1.1004363], 1e-7);
+        oa = scan(20, 700);
+        sp = [60, 160]*1e-9;
+        [~, info] = INV.GRID_RULE(oa, c, rho, struct(), sp);
+        near(relaxation(info.da_span_m, c)./relaxation(sp, c), ends, 1e-12);
+        % A cell of rho = 1100.2 kg/m3 at dm = da* = 100 nm sits at 1.1002...
+            % ...of the setpoint relaxation time and keeps its response
+        [~, info] = INV.GRID_RULE(oa, c, rho, struct(), 100e-9, ...
+            struct('coordinates', 'rho_dm'));
+        probe = INV.Grid({[900, 1100.2], [100, 140]});
+        keep = info.mask(probe);
+        check(keep(2), 'The cell inside the limited-trajectory support is kept.');
+        % The default model keeps 1 -/+ beta over its width factor
+        [~, info] = INV.GRID_RULE(oa, cfg, rho, struct(), sp);
+        for j = 1:2
+            [~, meta] = INV.TFER_AAC(relaxation(sp(j), cfg), sp(j), sp(j), ...
+                cfg, 'span');
+            near(relaxation(info.da_span_m(j), cfg)/relaxation(sp(j), cfg), ...
+                1+(2*j-3)*0.1/meta.width_factor, 1e-12);
+        end
+    end
+
+    function tau = relaxation(d, c)
+        % Relaxation time at the AAC gas state of the scan (s)
+        s = c.si.scan;
+        [mu, ~, cc, params] = INV.GAS(s.aac_temperature_deg_c, ...
+            s.aac_pressure_kpa, d, c);
+        tau = params.constants.rho_aero_ref_kg_m3*d.^2.*cc/(18*mu);
     end
 
     function g = density_base()

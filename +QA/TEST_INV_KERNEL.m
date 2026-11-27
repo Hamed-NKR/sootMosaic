@@ -54,7 +54,7 @@ try
         @quadrature, @travel, @interval_operator, @step_fit, ...
         @desmearing, @exposure_order, @scan_cmd, @tandem_integral, ...
         @aac_marginal, @support_rule, @convergence, @refusals_and_draws, ...
-        @soot_kernel};
+        @soot_kernel, @tight_table_support};
     names = {'Grid centers boundaries and widths', 'Partial density mask', ...
         'Reduced observation refusal', 'Hand forward distribution', ...
         'Lognormal independent quadrature and two refinements', ...
@@ -65,7 +65,8 @@ try
         'Tandem independent integral', 'Ideal AAC marginal identity', ...
         'Impactor and charge-dependent grid support', ...
         'Point and SD grid convergence', 'Recorded inputs and kernel draws', ...
-        'Soot counting efficiency in the kernel'};
+        'Soot counting efficiency in the kernel', ...
+        'Support search with a table that covers only the response'};
     pass = false(size(tests));
     for k = 1:numel(tests)
         tests{k}();
@@ -673,6 +674,138 @@ end
         c = soot_load('', 'soot_fit');
         expect(@() INV.KERNEL_1D(g, o, c, imp, draw), ...
             'sootMosaic:CPC_EFF:UnrecordedDetectorMode');
+    end
+
+    function tight_table_support()
+        % A 100-200 nm window, one charge, a nondiffusing classifier at...
+            % ...flow ratio 0.1 and an efficiency table over 80-260 nm. The...
+            % ...classifier passes about 94.67-214.46 nm while the support...
+            % ...search starts at 50.12 and ends at 771.79 nm
+        folder = tempname; mkdir(folder);
+        guard = onCleanup(@() rmdir(folder, 's'));
+        tight = fullfile(folder, 'tight.csv');
+        short = fullfile(folder, 'short.csv');
+        for name = {tight, short}
+            fid = fopen(name{1}, 'w');
+            fprintf(fid, ['diameter_nm,efficiency' newline]);
+            low = 80;
+            if strcmp(name{1}, short), low = 100; end
+            fprintf(fid, ['%.10g,%.10g' newline], [low, 0.9; 260, 1].');
+            fclose(fid);
+        end
+        c = tight_config(soot_load('', 'table', tight));
+        ds = logspace(2, log10(200), 40).';
+        o = observation(classifier_voltage(ds*1e-9, c), 1);
+        d = struct('charge_e', 1, 'diffusing_1', false);
+        [g, rule] = INV.GRID_RULE(o, c, 1000, d);
+        % Mobility limits of the response, Z = 1.1 Z(100 nm) and...
+            % ...Z = 0.9 Z(200 nm), by bisection on the slip relation
+        limits = [mobility_root(1.1*mobility(100e-9, c), c), ...
+            mobility_root(0.9*mobility(200e-9, c), c)]*1e9;
+        near(limits, [94.67, 214.46], 0.01);
+        p = rule.probe_centers_nm;
+        near(p([1, end]), 10.^[1.7, 2.8875], 1e-9);
+        check(p(1) < 80 && p(end) > 260, 'The search reaches beyond the table.');
+        passed = rule.relative_column_sum_1 > 0;
+        check(isequal(passed, p > limits(1) & p < limits(2)), ...
+            'Only columns inside the classifier response carry signal.');
+        check(all(g.edges{1} > 80 & g.edges{1} < 260), ...
+            'The selected cells lie inside the table.');
+        a = INV.KERNEL_1D(g, o, c, imp, d);
+        check(all(isfinite(a(:))) && any(a(:) > 0), 'Kernel on the grid.');
+        % A table that misses part of the response is still refused
+        short_cfg = tight_config(soot_load('', 'table', short));
+        expect(@() INV.GRID_RULE(o, short_cfg, 1000, d), ...
+            'sootMosaic:CPC_EFF:OutsideRange');
+        % Ten bins at the voltage of 5 nm pass nothing on a 50-800 nm grid....
+            % ...Streamed in blocks of 40 bins they form a block without...
+            % ...response, which reads no efficiency and gives the kernel of...
+            % ...the whole history
+        wide = INV.Grid({10.^(1.7:1/32:2.9)});
+        held = observation([classifier_voltage(ds*1e-9, c); ...
+            repmat(classifier_voltage(5e-9, c), 10, 1)], 1);
+        [whole, one] = INV.KERNEL_1D(wide, held, c, imp, d);
+        [blocked, parts] = INV.KERNEL_1D(wide, held, c, imp, d, ...
+            struct('row_block_bins', 40));
+        check(numel(parts.row_blocks) == 2 && all(whole(41:end, :) == 0, 'all'), ...
+            'The second block has no response.');
+        near(blocked, whole, 1e-15*max(whole(:)));
+        check(any(one.components.cpc_reach_1) && ...
+            ~all(one.components.cpc_reach_1), 'Efficiency read on the response only.');
+        silent = observation(repmat(classifier_voltage(5e-9, c), 10, 1), 1);
+        [none, quiet] = INV.KERNEL_1D(wide, silent, c, imp, d);
+        check(all(none(:) == 0) && ~any(quiet.components.cpc_reach_1) && ...
+            all(quiet.components.loss_1 == 0) && ...
+            strcmpi(quiet.components.cpc.file_sha256, ...
+            UTILS.FILE_SHA256(tight)), ...
+            'A history without response reads no efficiency.');
+        % It still checks the table digest and the amplitude draw
+        bad = c;
+        bad.cpc.efficiency_file_sha256 = repmat('0', 1, 64);
+        expect(@() INV.KERNEL_1D(wide, silent, bad, imp, d), ...
+            'sootMosaic:CPC_EFF:DigestMismatch');
+        low = d;
+        low.cpc_scale_1 = 0.85;
+        expect(@() INV.KERNEL_1D(wide, silent, c, imp, low), ...
+            'sootMosaic:KERNEL_1D:EfficiencyDraw');
+        % With diffusion the response reaches a 93.0 nm column beyond the...
+            % ...nondiffusing limit of 94.67 nm, so a 94-216 nm table that...
+            % ...covers the nondiffusing response is refused
+        edge = fullfile(folder, 'edge.csv');
+        fid = fopen(edge, 'w');
+        fprintf(fid, ['diameter_nm,efficiency' newline]);
+        fprintf(fid, ['%.10g,%.10g' newline], [94, 0.9; 216, 1].');
+        fclose(fid);
+        edge_cfg = tight_config(soot_load('', 'table', edge));
+        INV.KERNEL_1D(wide, o, edge_cfg, imp, d);
+        diffusing = struct('charge_e', 1, 'diffusing_1', true);
+        column = INV.KERNEL_1D(INV.Grid({10.^[1.96875, 2]}), o, c, imp, ...
+            diffusing);
+        check(near_limit(10^1.96875, limits(1)) && any(column(:, 1) > 0), ...
+            'The diffusion tail reaches the 93.0 nm column.');
+        expect(@() INV.KERNEL_1D(wide, o, edge_cfg, imp, diffusing), ...
+            'sootMosaic:CPC_EFF:OutsideRange');
+    end
+
+    function yes = near_limit(d_nm, limit_nm)
+        % A column below the nondiffusing limit by less than one cell
+        yes = d_nm < limit_nm && log10(limit_nm/d_nm) < 1/32;
+    end
+
+    function c = tight_config(c)
+        % Balanced 3 L/min sheath and excess flows and a 100-200 nm window
+        c.scan.dma_sheath_flow_lpm = 3;
+        c.scan.dma_excess_flow_lpm = 3;
+        c.si.scan.dma_sheath_flow_lpm = 3/60000;
+        c.si.scan.dma_excess_flow_lpm = 3/60000;
+        c.scan.window_min_nm = 100;
+        c.scan.window_max_nm = 200;
+        c.si.scan.window_min_nm = 100e-9;
+        c.si.scan.window_max_nm = 200e-9;
+    end
+
+    function z = mobility(dm, c)
+        % Single-charge mobility at the classifier gas state (m2/(V s))
+        [mu, ~, cc, params] = INV.GAS(296.15, 101325, dm, c);
+        z = params.constants.e_c*cc./(3*pi*mu*dm);
+    end
+
+    function dm = mobility_root(target, c)
+        % Diameter of a given single-charge mobility, by bisection (m)
+        lo = 1e-9;
+        hi = 1e-5;
+        for iteration = 1:100
+            dm = sqrt(lo*hi);
+            if mobility(dm, c) > target, lo = dm; else, hi = dm; end
+        end
+        dm = sqrt(lo*hi);
+    end
+
+    function v = classifier_voltage(dm, c)
+        % Centroid voltage of balanced flows for the given diameters (V)
+        geom = c.si.geometry;
+        v = c.si.scan.dma_sheath_flow_lpm*log(geom.dma_outer_radius_m/ ...
+            geom.dma_inner_radius_m)./(2*pi*geom.dma_length_m*mobility(dm, c));
     end
 
     function out = direct(dm, v, charges)

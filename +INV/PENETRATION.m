@@ -4,7 +4,8 @@ function [eta, info] = PENETRATION(dm_m, temp_k, pressure_pa, ...
 % ----------------------------------------------------------------------- %
 %
 % Inputs:
-%     dm_m: Positive mobility diameters, any shape (m)
+%     dm_m: Positive mobility diameters, any shape (m). An empty array...
+%         ...checks the path, flow, gas and coefficients and returns empty
 %     temp_k: Gas temperature, scalar (K)
 %     pressure_pa: Gas pressure, scalar (Pa)
 %     flow_m3_s: Aerosol flow through each selected path, scalar (m3/s)
@@ -32,8 +33,8 @@ function [eta, info] = PENETRATION(dm_m, temp_k, pressure_pa, ...
 %     ...to counting efficiency. Tube bore cancels in L D/Q.
 
 if nargin < 7, length_m = []; end
-if ~positive(dm_m) || isempty(dm_m) || ~positive(flow_m3_s) || ...
-        ~isscalar(flow_m3_s)
+% An empty diameter array runs every check that does not depend on diameter
+if ~positive(dm_m) || ~positive(flow_m3_s) || ~isscalar(flow_m3_s)
     fail('InvalidInput', 'Diameters and aerosol flow must be positive.');
 end
 try

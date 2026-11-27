@@ -34,7 +34,7 @@ try
         @single_charge, @multiple_charge, @reduced_peak, ...
         @concentration_view, @inverted_peak, @width_guard, @guards, ...
         @profile_disagreement, @mode_refinement, @window_checks, ...
-        @truncation_comparison};
+        @truncation_comparison, @grid_top_screen, @tail_bounds};
     names = {'Lognormal central moments and refined mode', ...
         'Bimodal draw rule', 'Mixed FN FM bounds and no bound', ...
         'Statistic response diagnostics', ...
@@ -49,7 +49,9 @@ try
         'Profile and Fisher disagreement flag', ...
         'Unrefined interior mode keeps no interval', ...
         'Observed window GM and evidence inversion check', ...
-        'Synthetic truncation comparison without threshold'};
+        'Synthetic truncation comparison without threshold', ...
+        'Population fraction above a window that ends with the grid', ...
+        'One-sided above-window bounds at the configured level'};
     if run_long
         tests = [tests, {@population_one, @population_two, ...
             @bootstrap_interval, @sampler_check, @coverage, ...
@@ -440,6 +442,155 @@ end
         case_detail = comparison;
     end
 
+    function grid_top_screen()
+        % CMD 100 nm and GSD 1.5 with grid and window both ending at 150 nm....
+            % ...The population above the top is 1 - Phi(1) = 0.158655,...
+            % ...while the gridded share above the top is zero
+        g = midpoint_grid(30, 150, 120);
+        window = g.nodes{1}([1, end]);
+        c = cfg;
+        c.scan.window_min_nm = window(1);
+        c.scan.window_max_nm = window(2);
+        x = phantom(g, 1000, 100, 1.5);
+        o = reduced_observation(g, x, true);
+        o.route = 'inverted'; o.reduced = false;
+        opt = struct('distribution_covariance_cm6_inv', 1e-4*eye(g.Ne), ...
+            'profile_check_1', false);
+        r = INV.PEAK_FIT(o, g, c, [], opt);
+        near(r.CMD_nm, 100, 1e-3);
+        near(r.GSD_1, 1.5, 1e-4);
+        fraction = r.one_population.above_top_fraction_1;
+        near(fraction, erfc(log(window(2)/r.CMD_nm)/ ...
+            (sqrt(2)*log(r.GSD_1)))/2, 1e-12);
+        near(fraction, 0.158655, 1e-4);
+        near(r.one_population.above_top_grid_fraction_1, 0, 0);
+        % The fraction withholds the GM and GSD intervals in MOMENTS
+        resolved = r;
+        resolved.population_test.resolved_1 = true;
+        m = INV.MOMENTS(g, x, eye(g.Ne), window, c, ...
+            struct('peak_fit', resolved));
+        check(m.edge_flag_1 && m.interval_withheld_1 && ...
+            ~m.screen_missing_1 && all(all(isnan(m.interval(2:3, :)))), ...
+            'The population above the top withholds the intervals.');
+        % A fraction that is not a finite number leaves no screen
+        m = INV.MOMENTS(g, x, eye(g.Ne), window, c, ...
+            struct('peak_fit', screen(false, NaN)));
+        check(m.screen_missing_1 && m.interval_withheld_1 && ...
+            ~m.edge_flag_1, 'A NaN fraction withholds the intervals.');
+        % An absent fraction does the same, the screen structure is checked
+        absent = screen(false, 0);
+        absent.one_population = rmfield(absent.one_population, ...
+            'above_top_fraction_1');
+        m = INV.MOMENTS(g, x, eye(g.Ne), window, c, ...
+            struct('peak_fit', absent));
+        check(m.screen_missing_1 && m.interval_withheld_1 && ...
+            ~m.edge_flag_1, 'An absent fraction withholds the intervals.');
+        absent = rmfield(absent, 'one_population');
+        expect(@() INV.MOMENTS(g, x, eye(g.Ne), window, c, ...
+            struct('peak_fit', absent)), 'sootMosaic:MOMENTS:PeakScreen');
+        % Two populations, half the number at 60 nm and GSD 1.2 and half at...
+            % ...140 nm and GSD 1.3. Above 150 nm lie 0.5 P1 + 0.5 P2 with...
+            % ...P = 1 - Phi(ln(150/CMD)/ln GSD), about 0.198
+        x = phantom(g, 500, 60, 1.2)+phantom(g, 500, 140, 1.3);
+        o = reduced_observation(g, x, true);
+        o.route = 'inverted'; o.reduced = false;
+        c.peak_fit.max_populations = 2;
+        c.peak_fit.population_test.replicates = 100;
+        r = INV.PEAK_FIT(o, g, c, [], opt);
+        two = r.second_population_sensitivity;
+        check(r.second_population_detected_1 && numel(two.CMD_nm) == 2, ...
+            'Two populations are fitted.');
+        tails = erfc(log(window(2)./two.CMD_nm)./(sqrt(2)*log(two.GSD_1)))/2;
+        near(two.above_top_fraction_1, ...
+            sum(two.N_cm3_inv.*tails)/sum(two.N_cm3_inv), 1e-12);
+        truth = (erfc(log(150/60)/(sqrt(2)*log(1.2)))+ ...
+            erfc(log(150/140)/(sqrt(2)*log(1.3))))/4;
+        near(truth, 0.198, 1e-3);
+        near(two.above_top_fraction_1, truth, 2e-3);
+    end
+
+    function tail_bounds()
+        % Hand case, fraction 0.10 and SD 0.02. The one-sided 95 percent...
+            % ...bound is 0.132897, the two-sided interval ends at 0.139199
+        near(0.10+sqrt(2)*erfinv(0.9)*0.02, 0.132897, 5e-7);
+        near(0.10+1.95996398454005*0.02, 0.139199, 5e-7);
+        [o, g, c, imp, opt] = fixture(1:3, 10000, false);
+        opt.mass_kg = pi/6*1000*(g.elements(:)*1e-9).^3;
+        r = INV.PEAK_FIT(o, g, c, imp, opt);
+        z = sqrt(2)*erfinv(2*c.report.bound_level-1);
+        near(z, 1.64485362695147, 1e-13);
+        for t = [r.FN, r.FM]
+            check(strcmp(t.status, 'upper bound') && t.sd_1 > 0, ...
+                'A bound is reported.');
+            near(t.upper_1, t.value_1+z*t.sd_1, 0);
+            near(t.interval_1, t.value_1+1.95996398454005*t.sd_1*[-1, 1], 0);
+            check(t.upper_1 < t.interval_1(2), ...
+                'The one-sided bound lies inside the two-sided end.');
+        end
+        % The bound follows the configured level
+        c.report.bound_level = 0.99;
+        high = INV.PEAK_FIT(o, g, c, imp, opt);
+        near(high.FN.value_1, r.FN.value_1, 0);
+        near(high.FN.upper_1, high.FN.value_1+ ...
+            sqrt(2)*erfinv(0.98)*high.FN.sd_1, 0);
+        check(high.FN.upper_1 > r.FN.upper_1, 'A higher level raises the bound.');
+        c.report.bound_level = 1;
+        expect(@() INV.PEAK_FIT(o, g, c, imp, opt), 'sootMosaic:PEAK_FIT:Config');
+        % Without particle masses the mass fraction is not requested
+        opt = rmfield(opt, 'mass_kg');
+        c.report.bound_level = 0.95;
+        plain = INV.PEAK_FIT(o, g, c, imp, opt);
+        check(strcmp(plain.FM.status, 'not requested') && ...
+            isnan(plain.FM.upper_1), 'No mass bound without masses.');
+        % A 600 nm population above an 85.1-582.9 nm window with 100...
+            % ...expected counts. At 0.99999 the bound value + z SD passes...
+            % ...one and carries no information
+        c = configuration(4.5, [85.1, 582.9]);
+        g = midpoint_grid(5, 3000, 384);
+        o = raw_scan(c, 10.^(log10(85.1):1/32:log10(582.9))');
+        draw = struct('charge_e', 1:3, 'diffusing_1', true);
+        expected = INV.KERNEL_1D(g, o, c, imp, draw)*phantom(g, 1000, 600, 1.6);
+        opt = struct('kernel_draw', draw, 'bootstrap_max_count', 0, ...
+            'profile_check_1', false, ...
+            'mass_kg', pi/6*1000*(g.elements(:)*1e-9).^3);
+        % Independent reference with 1000 counts. The number and mass...
+            % ...fractions of the fitted lognormal over 582.9-1400 nm within...
+            % ...85.1-1400 nm, mass by the d^3 moment shift of ln d by 3 s^2,...
+            % ...their Jacobians by central differences and J C J'
+        o.sample_volume_cm3(:) = 1000/sum(expected);
+        o.values = round(expected*1000/sum(expected));
+        r = INV.PEAK_FIT(o, g, c, imp, opt);
+        p = r.one_population.parameter;
+        ends = log([85.1, 582.9, 1400]);
+        for shift = [0, 3]
+            reference = @(q) band_share(q, ends, shift);
+            slope = zeros(1, 3);
+            for j = 2:3
+                nudge = zeros(3, 1);
+                nudge(j) = 1e-6;
+                slope(j) = (reference(p+nudge)-reference(p-nudge))/2e-6;
+            end
+            sd = sqrt(slope*r.one_population.covariance*slope');
+            t = r.FN;
+            if shift == 3, t = r.FM; end
+            near(t.value_1, reference(p), 1e-3);
+            near(t.sd_1, sd, 2e-3*sd);
+            check(strcmp(t.status, 'upper bound'), 'A bound below one.');
+            near(t.upper_1, reference(p)+z*sd, 1e-3);
+        end
+        o.sample_volume_cm3(:) = 100/sum(expected);
+        o.values = round(expected*100/sum(expected));
+        opt = rmfield(opt, 'mass_kg');
+        r = INV.PEAK_FIT(o, g, c, imp, opt);
+        check(strcmp(r.FN.status, 'upper bound') && r.FN.upper_1 < 1, ...
+            'A bound below one at 0.95.');
+        c.report.bound_level = 0.99999;
+        r = INV.PEAK_FIT(o, g, c, imp, opt);
+        check(r.FN.value_1+sqrt(2)*erfinv(2*0.99999-1)*r.FN.sd_1 >= 1 && ...
+            strcmp(r.FN.status, 'no bound') && isnan(r.FN.upper_1) && ...
+            all(isfinite(r.FN.interval_1)), 'No bound at or above one.');
+    end
+
     function population_one()
         [o, g, c, imp, opt] = fixture(1:3, 10000, false);
         c.peak_fit.max_populations = 2;
@@ -772,6 +923,14 @@ opt = struct('kernel_draw', draw, 'bootstrap_max_count', 0, ...
 r = INV.PEAK_FIT(o, g, c, imp, opt);
 m = INV.MOMENTS(g, selected.map_cm3_inv, selected.covariance_cm6_inv, ...
     window, c, struct('peak_fit', r));
+end
+
+function s = band_share(p, ends, shift)
+% Share of a lognormal with ln CMD p(2) and ln GSD p(3) between ends(2) and...
+    % ...ends(3) among ends(1) to ends(3), all ln nm. shift 3 weights by d^3
+phi = @(u) erfc(-u/sqrt(2))/2;
+u = (ends-p(2)-shift*p(3)^2)/p(3);
+s = (phi(u(3))-phi(u(2)))/(phi(u(3))-phi(u(1)));
 end
 
 function d = count_median(g, x)

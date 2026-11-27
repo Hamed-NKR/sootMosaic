@@ -229,6 +229,9 @@ accumulation is shared in `+INV/private/kernel_dma.m`. Both are modified
 penetration, the aerodynamic impactor, log quadrature, raw-observation
 checks and exposure after interval averaging replace the source wrappers.
 Display, progress reporting and response thresholding are omitted.
+Modified 26 Nov 2026. `+INV/private/kernel_dma.m` reads the counting
+efficiency only at diameters that the classifier passes, and a block without
+response checks the efficiency configuration and draw with an empty request.
 
 The source file has no copyright or license block. The repository GPL-3
 text is the repository `LICENSE`.
@@ -265,7 +268,7 @@ The modified source is included in this distribution.
 | +invert/lsq.m | +INV/LSQ.m | Zero lower bounds, feasible starts, validated solver and optimality retry |
 | +invert/exp_dist.m | +INV/EXP_DIST.m | Exact prior factor, validated scale, one-stage diagnostics |
 | +invert/exp_dist_lpr.m | +INV/EXP_DIST_LPR.m | Covariance factorization without cutoff, boundary overwrite or pseudoinverse |
-| +invert/twomey.m | +INV/TWOMEY.m | Package calls, finite zero rows, validation, no progress output |
+| +invert/twomey.m | +INV/TWOMEY.m | Package calls, finite zero rows, validation, no progress output. Modified 26 Nov 2026: zero observations with a positive prediction enter the update, and a positive observation needs a positive start prediction |
 | +invert/twomark.m | +INV/TWOMARK.m | Package calls, one-dimensional input, diagnostics, no progress output |
 | +invert/markowski.m | +INV/MARKOWSKI.m | Explicit source stencil, assigned error output with squared units and empty-selection NaN, unused controls omitted, no progress output |
 | +tools/mean_sq_err.m | +INV/MEAN_SQ_ERR.m | Package name, identifiers, header layout and finite nonnegative column validation; source squared-residual mean over nonzero observations and empty-selection NaN retained |

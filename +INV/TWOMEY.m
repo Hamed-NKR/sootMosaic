@@ -4,7 +4,8 @@ function [x, info] = TWOMEY(a, b, xi, iterations_count, stopping_1)
 %
 % Inputs:
 %     a, b: Nonnegative kernel and observation in matching units
-%     xi: Nonnegative starting distribution (cm^-3), default ones
+%     xi: Nonnegative starting distribution (cm^-3), default ones, with a...
+%         ...positive prediction for every positive observation
 %     iterations_count: Maximum full passes, default 100 (-)
 %     stopping_1: Enable the source mean-square stopping rule, default true
 % Outputs:
@@ -19,6 +20,8 @@ function [x, info] = TWOMEY(a, b, xi, iterations_count, stopping_1)
 % The source has no copyright or license block; see repository LICENSE.
 % Modified 19 Nov 2026: package calls, validation and finite zero rows.
 % Modified 19 Nov 2026: no progress output; explicit cross-check diagnostics.
+% Modified 26 Nov 2026: zero observations with a positive prediction enter...
+%     ...the update; a positive observation needs a positive start prediction.
 
 if nargin < 3 || isempty(xi), xi = ones(size(a, 2), 1); end
 if nargin < 4 || isempty(iterations_count), iterations_count = 100; end
@@ -42,19 +45,26 @@ if any(peak == 0 & b > 0)
     error('sootMosaic:TWOMEY:Support', ...
         'A positive observation has zero response.');
 end
+% A positive observation that the start cannot predict has no...
+%     ...multiplicative update. The check reads the arrays before row...
+%     ...scaling, which drops the rows of negligible response
+if any(b > 0 & a*x == 0)
+    error('sootMosaic:TWOMEY:Start', ...
+        'A positive observation has zero prediction at the start.');
+end
 s = zeros(size(peak));
 keep = peak > 0 & peak >= max(peak)*1e-10;
 s(keep) = 1./peak(keep);
 a = a.*s;
 b = b.*s;
 for k = 1:iterations_count
+    % Every row with a positive prediction enters, zero observations...
+    %     ...included, since an empty channel tells where particles are absent
     for j = 1:numel(b)
-        if b(j) ~= 0
-            y = a(j, :)*x;
-            if y ~= 0
-                factor = 1+(b(j)/y-1)*a(j, :)';
-                x = factor.*x;
-            end
+        y = a(j, :)*x;
+        if y > 0
+            factor = 1+(b(j)/y-1)*a(j, :)';
+            x = factor.*x;
         end
     end
     if stopping_1 && INV.MEAN_SQ_ERR(a, x, b) < 0.6

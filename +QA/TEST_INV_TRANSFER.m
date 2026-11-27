@@ -229,6 +229,33 @@ end
         near(response, max(0, min(1, min(f1, f2))), 1e-13);
         unit = INV.TFER_AAC(x*tau, 100e-9, 50e-9, c, 'trajectories', 1, 1);
         check(isequal(response, unit), 'Limited-trajectory unit scales.');
+        % Support where f1 and f2 reach zero, about 0.8998847 and 1.1004363...
+            % ...and not 1 -/+ 0.1. At 1.1002, rho = 1100.2 kg/m3 with...
+            % ...dm = da = 100 nm, the response is about 0.0022029
+        rate = 4*(r2sq-r1sq)/(1.1*(0.056+0.060)^2);
+        low = log((1+flow_ratio-flow_ratio*(1-radius_ratio))/ ...
+            (flow_ratio+radius_ratio))/rate;
+        high = -log(radius_ratio)/rate;
+        near([low, high], [0.8998847, 1.1004363], 1e-7);
+        [edge_value, meta] = INV.TFER_AAC(1.1002*tau, 100e-9, 50e-9, c, ...
+            'support');
+        near(meta.support_ratio, [low, high], 1e-12);
+        stretch = exp(rate*1.1002);
+        expected = (1+flow_ratio)/flow_ratio* ...
+            (1-(1-1/stretch)/(1-radius_ratio));
+        near(edge_value, expected, 1e-13);
+        near(edge_value, 0.0022029, 1e-7);
+        outside = INV.TFER_AAC([low, high].*[1-1e-9, 1+1e-9]*tau, 100e-9, ...
+            50e-9, c, 'support');
+        inside = INV.TFER_AAC([low, high].*[1+1e-6, 1-1e-6]*tau, 100e-9, ...
+            50e-9, c, 'support');
+        check(all(outside == 0) && all(inside > 0), 'Support ends.');
+        % The width scale stretches the support about one
+        [~, wide] = INV.TFER_AAC(tau, 100e-9, 50e-9, c, 'support', 1, 2);
+        near(wide.support_ratio, 1+([low, high]-1)/2, 1e-12);
+        % The default model ends at 1 -/+ beta over the width factor
+        [~, fit] = INV.TFER_AAC(tau, 100e-9, 50e-9, cfg, 'support');
+        near(fit.support_ratio, 1+[-1, 1]*0.1/fit.width_factor, 1e-15);
     end
 
     function tube_losses()
@@ -606,9 +633,45 @@ end
         INV.CPC_EFF(d, c);
         % Diameters
         c = soot_cfg();
-        for bad = {0, -1e-9, NaN, Inf, []}
+        for bad = {0, -1e-9, NaN, Inf}
             expect(@() INV.CPC_EFF(bad{1}, c), [id 'OutsideRange'], '');
         end
+        % An empty request checks the configuration and the draw alone
+        [eta, info] = INV.CPC_EFF(zeros(0, 1), c);
+        check(isempty(eta) && isempty(info.activation) && ...
+            isempty(info.eta_sd) && isempty(info.extrapolated) && ...
+            strcmp(info.model, 'soot_fit'), 'Empty efficiency diagnostics.');
+        expect(@() INV.CPC_EFF(zeros(0, 1), c, struct('cpc_scale_1', 0.5)), ...
+            [id 'EfficiencyDraw'], '');
+        c = soot_cfg([], @(x) set_nested(x, {'scan', 'dma_pressure_kpa'}, 70), true);
+        expect(@() INV.CPC_EFF(zeros(0, 1), c), [id 'OperatingCondition'], '');
+        % Empty and nonempty requests run the same internal-loss checks:...
+            % ...counting flow, internal length, penetration model and...
+            % ...coefficients, gas model and gas state
+        paired = {{'si', 'scan', 'counting_flow_lpm'}, 0, 'InvalidInput'; ...
+            {'si', 'cpc', 'internal_equivalent_length_m'}, -1, 'InvalidLength'; ...
+            {'penetration', 'model'}, 'other', 'InvalidModel'; ...
+            {'si', 'transfer', 'aac', 'deposition_upper_weights'}, [1, 2], ...
+            'InvalidCoefficients'; ...
+            {'model', 'slip_correction'}, 'other', 'InvalidGasState'; ...
+            {'si', 'scan', 'dma_temperature_deg_c'}, -5, 'InvalidGasState'};
+        for ik = 1:size(paired, 1)
+            c = set_nested(soot_cfg(), paired{ik, 1}, paired{ik, 2});
+            for request = {zeros(0, 1), 100e-9}
+                expect(@() INV.CPC_EFF(request{1}, c), ...
+                    ['PENETRATION:' paired{ik, 3}], '');
+            end
+        end
+        % A zero length applies no internal loss, so no flow is needed
+        c = set_nested(set_nested(soot_cfg(), ...
+            {'si', 'cpc', 'internal_equivalent_length_m'}, 0), ...
+            {'si', 'scan', 'counting_flow_lpm'}, 0);
+        [~, info] = INV.CPC_EFF(zeros(0, 1), c);
+        check(info.internal_loss_flag && isempty(info.internal_penetration), ...
+            'Empty request with zero length.');
+        [~, info] = INV.CPC_EFF(100e-9, c);
+        check(info.internal_loss_flag && info.internal_penetration == 1, ...
+            'Nonempty request with zero length.');
     end
 
     function table_model()
@@ -632,6 +695,17 @@ end
             [id 'InvalidModel'], '');
         expect(@() INV.CPC_EFF([4, 20]*1e-9, c), [id 'OutsideRange'], '');
         expect(@() INV.CPC_EFF(60e-9, c), [id 'OutsideRange'], '');
+        % A grid center at the 50 nm end comes back as 50 + 1 ulp after the...
+            % ...nm to m to nm round trip and is read at the end
+        ends = [5, 50]*1e-9;
+        check(ends(2)*1e9 > 50, 'The round trip lands above the end.');
+        near(INV.CPC_EFF(ends, c), [0.2, 1], 1e-14);
+        expect(@() INV.CPC_EFF(50*(1+1e-12)*1e-9, c), [id 'OutsideRange'], '');
+        expect(@() INV.CPC_EFF(5*(1-1e-12)*1e-9, c), [id 'OutsideRange'], '');
+        % Four units in the last place below the 5 nm end are read at the end
+        below = (5-4*eps(5))*1e-9;
+        check(below*1e9 < 5, 'The request lies below the end.');
+        near(INV.CPC_EFF(below, c), 0.2, 1e-15);
         bad = {[5, 0.2; 5, 0.4; 20, 0.9], [0, 0.2; 10, 0.6], [-5, 0.2; 10, 0.6], ...
             [5, 0.2; 10, 1.2], [10, 0.6; 5, 0.2]};
         for ik = 1:numel(bad)

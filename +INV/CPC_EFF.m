@@ -2,7 +2,8 @@ function [eta, info] = CPC_EFF(dm_m, cfg, draw)
 % "CPC_EFF" supplies the counting efficiency of the condensation counter.
 % ----------------------------------------------------------------------- %
 % Inputs:
-%     dm_m: Mobility diameters, any shape (m)
+%     dm_m: Mobility diameters, any shape (m). An empty array checks the...
+%         ...configuration and the draw alone and returns empty diagnostics
 %     cfg: Resolved configuration. cpc.efficiency_model selects unity,...
 %         ...soot_fit or table. Unity reads cpc.unity_bound_min_diameter_nm,...
 %         ...unity_bound_max_deficit (-) and unity_bound_citation (text).
@@ -126,11 +127,15 @@ if ~ischar(digest) || isempty(digest) || ...
     fail('DigestMismatch', 'The efficiency file does not match its SHA-256 digest.');
 end
 [d_nm, value] = read_table(file);
-% Interpolating linearly in log diameter inside the table range
+% Interpolating linearly in log diameter inside the table range. A diameter...
+%     ...within eight units in the last place of an end, the round-off of the...
+%     ...nm to m to nm conversion, is taken at that end
 dm_nm = dm_m*1e9;
-if any(dm_nm(:) < d_nm(1) | dm_nm(:) > d_nm(end))
+slack = 8*eps([d_nm(1), d_nm(end)]);
+if any(dm_nm(:) < d_nm(1)-slack(1) | dm_nm(:) > d_nm(end)+slack(2))
     fail('OutsideRange', 'Requested diameters lie outside the efficiency table.');
 end
+dm_nm = min(max(dm_nm, d_nm(1)), d_nm(end));
 eta = reshape(interp1(log(d_nm), value, log(dm_nm(:)), 'linear'), size(dm_m));
 % The deficit bound is optional here and keeps the kernel amplitude check valid
 deficit = 0;
@@ -294,9 +299,9 @@ function check_diameters(dm_m)
 % ----------------------------------------------------------------------- %
 %
 % Inputs:
-%     dm_m: Mobility diameters (m)
+%     dm_m: Mobility diameters, possibly empty (m)
 % ----------------------------------------------------------------------- %
-if ~isnumeric(dm_m) || ~isreal(dm_m) || isempty(dm_m) || ...
+if ~isnumeric(dm_m) || ~isreal(dm_m) || ...
         any(~isfinite(dm_m(:))) || any(dm_m(:) <= 0)
     fail('OutsideRange', 'Diameters must be positive and finite.');
 end
@@ -445,6 +450,7 @@ if isempty(sc.dma_temperature_deg_c) || isempty(sc.dma_pressure_kpa) || ...
     fail('MissingRecordedInput', ...
         'Internal losses need the recorded gas state and counting flow.');
 end
+% An empty request runs the same penetration checks and returns empty
 p = INV.PENETRATION(dm_m, sc.dma_temperature_deg_c, sc.dma_pressure_kpa, ...
     sc.counting_flow_lpm, cfg, 'tube', length_m);
 end
