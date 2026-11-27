@@ -225,6 +225,14 @@
     "sg_order": null,
     "counting_interval_s": null
   },
+  "dma_scan": {
+    "model": "laminar_lag_average",
+    "prehistory": "mask",
+    "uncovered_response_max_1": 1e-08,
+    "split_length_cm": 29,
+    "tee_length_cm": 13,
+    "split_bore_cm": 0.483
+  },
   "calibration": {
     "k_dm": {
       "enabled": true,
@@ -430,6 +438,24 @@
     "interval_mc_rel_tol": 0.05,
     "kernel_term_ranges": [
       {
+        "field": "dma_sheath_scale_1",
+        "level": "campaign",
+        "distribution": "uniform",
+        "parameters": [
+          0.98,
+          1.02
+        ]
+      },
+      {
+        "field": "dma_aerosol_scale_1",
+        "level": "campaign",
+        "distribution": "uniform",
+        "parameters": [
+          0.95,
+          1.05
+        ]
+      },
+      {
         "field": "aac_width_scale_1",
         "level": "campaign",
         "distribution": "uniform",
@@ -515,6 +541,7 @@
       "tandem",
       "cpc",
       "scan_response",
+      "dma_scan",
       "penetration"
     ]
   },

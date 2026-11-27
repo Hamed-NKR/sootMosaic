@@ -179,8 +179,10 @@ end
 v = s;
 end
 
-function data = synthetic_data(sheath_lpm, window_nm)
-% Acquisition of the synthetic scan, instruments and sample tube
+function data = synthetic_data(sheath_lpm, window_nm, record)
+% Acquisition of the synthetic scan, instruments and sample tube. record is...
+%     ...optional, the scan fields of a recorded count array (mode, holds,...
+%     ...ramp, voltages, delay, bin time and counting flow)
 % Synthetic scan with its flows, temperatures, pressures, timing and voltage...
     % ...limits
 data.scan = struct('dma_aerosol_flow_lpm', 0.3, ...
@@ -193,6 +195,15 @@ data.scan = struct('dma_aerosol_flow_lpm', 0.3, ...
     'low_hold_s', 1, 'up_time_s', 120, 'high_hold_s', 2, ...
     'voltage_low_v', 10, 'voltage_high_v', 10000, ...
     'window_min_nm', window_nm(1), 'window_max_nm', window_nm(2));
+% A recorded count array states its own holds and ramp, so its fields...
+%     ...replace the sweep time and the timing of the synthetic scan
+if nargin > 2 && ~isempty(record)
+    data.scan = rmfield(data.scan, 'up_time_s');
+    names = fieldnames(record);
+    for k = 1:numel(names)
+        data.scan.(names{k}) = record.(names{k});
+    end
+end
 % Impactor settings of the synthetic instrument
 data.instruments = struct('impactor_nozzle_cm', 0.071, ...
     'impactor_flow_lpm', 0.3);
@@ -201,21 +212,23 @@ data.penetration.tubes = {struct('id', 'synthetic path', ...
     'length_m', 0, 'bore_mm', 4, 'flow_lpm', 0.3)};
 end
 
-function [cfg, scan_only] = configuration(sheath_lpm, window_nm, lv)
+function [cfg, scan_only] = configuration(sheath_lpm, window_nm, lv, record)
 % Execution configuration of a case. The procedure file (level field...
 %     ...config_path, the example configuration when it is absent) is...
 %     ...loaded with a synthetic scan and only the settings listed by...
 %     ...overrides() are replaced. scan_only is the loaded configuration...
-%     ...before those replacements
+%     ...before those replacements. record is optional, the scan fields of...
+%     ...a recorded count array that the synthetic scan then carries
 % Defaults of the sheath flow (L/min) and the size window (nm)
 if nargin < 1 || isempty(sheath_lpm), sheath_lpm = 2.5; end
 if nargin < 2 || isempty(window_nm), window_nm = [15, 700]; end
 if nargin < 3, lv = []; end
+if nargin < 4, record = []; end
 % Procedure configuration file of the level or of the package example
 path = level_value(lv, 'config_path', '');
 if isempty(path), path = example_path(); end
 % Synthetic scan, instruments and sample tube of the case
-data = synthetic_data(sheath_lpm, window_nm);
+data = synthetic_data(sheath_lpm, window_nm, record);
 % Loading the configuration with the synthetic scan, instruments and tube
 cfg = UTILS.LOAD_MAIN_INV_CONFIG(path, data);
 % The loaded configuration before the overrides, for the check against the...
@@ -223,6 +236,10 @@ cfg = UTILS.LOAD_MAIN_INV_CONFIG(path, data);
 if nargout > 1, scan_only = cfg; end
 % Efficiency bound of the synthetic counter when the procedure gives none,...
 %     ...in nm and in the SI copy in m
+% The synthetic scan records no tube to the counter, so the split-flow...
+%     ...segments of the procedure do not apply
+cfg.dma_scan.split_length_cm = [];
+cfg.dma_scan.tee_length_cm = [];
 if isempty(cfg.cpc.unity_bound_citation)
     cfg.cpc.unity_bound_citation = 'Synthetic efficiency bound';
     cfg.cpc.unity_bound_max_deficit = 0.02;

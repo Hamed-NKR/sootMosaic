@@ -169,6 +169,10 @@ choice uses direct raster rendering.
 | `cpc.soot_fit.citation`, `cpc.soot_fit.material_condition`, `cpc.soot_fit.join_tolerance_1` | Configuration | Source text, required material class and the largest lift of the curve below the join |
 | `cpc.soot_fit.mode_sets` | Configuration | List with one entry per detector mode. Fields are `detector_mode`, `eq1_b_1`, `eq1_d1_nm`, `eq1_d2_nm`, `reference_seed_d50_nm`, `sibling_seed_d50_nm`, `diameter_scale_min_1`, `diameter_scale_mode_1`, `diameter_scale_max_1` and `join_diameter_nm` |
 | `observation.route_b_software_efficiency_file`, `observation.route_b_software_efficiency_file_sha256` | Campaign | Software counter efficiency array of a route B export and its digest, required under `soot_fit` |
+| `dma_scan.model` | Configuration | Voltage that classifies a time bin of a database scan, `laminar_lag_average` (average over the laminar window 2 c t_f, default), `plug_transit_average` (average over the column transit) or `static` (commanded voltage). The last two are diagnostics |
+| `dma_scan.prehistory` | Configuration | `mask` leaves out the bins whose response reaches before the count array, at every kernel draw of the declared envelope |
+| `dma_scan.uncovered_response_max_1` | Configuration | Largest share of the response of a bin that may lie before the covered voltage history (1e-8), a numerical omission budget in [0, 1) |
+| `dma_scan.split_length_cm`, `dma_scan.tee_length_cm`, `dma_scan.split_bore_cm` | Campaign configuration | Tube before the tee of the make-up flow (cm), at the classifier aerosol flow, tube after it (cm), at the counter inlet flow, and their bore (cm). The two lengths sum to the recorded tube length. Empty lengths leave the recorded delay as it is |
 | `tandem.row_group_bins`, `tandem.row_block_bins` | Configuration | Acquisition bins per analysis row (5) and per streamed kernel block (1000) |
 | `tandem.variants`, `tandem.primary_variant` | Configuration | 2D variants run on the same counts, `indirect_2d` and `direct_2d`, and the one written to the validation file. `tandem.variants` may add the per-setpoint checks `peak_fit_1d` and `full_kernel_1d` |
 | `tandem.setpoint_shift_rel_sd` | Configuration | Standard deviation of the setpoint shift of the per-setpoint checks, as a share of its slope term (0.5) |
@@ -180,7 +184,7 @@ choice uses direct raster rendering.
 | `tandem.power_law.reference_dm_nm` | Configuration | Reference diameter of the power-law fit (300 nm) |
 | `tandem.direct.points_per_decade`, `tandem.direct.prior_families` | Configuration | Resolution and prior families of the direct (rho, dm) grid |
 | `tandem.paired.replicates` | Configuration | Paired replicates of the variant difference, doubled until its variance settles |
-| `uncertainty.kernel_term_ranges` | Configuration, campaign | List of drawn kernel terms. Fields are `field`, `level` (`campaign`, `sweep`, `step` or `scan`), `distribution` (`uniform`, `normal`, `cpc_deficit` or `mode_triangle`) and `parameters` |
+| `uncertainty.kernel_term_ranges` | Configuration, campaign | List of drawn kernel terms. Fields are `field`, `level` (`campaign`, `sweep`, `step` or `scan`), `distribution` (`uniform`, `normal`, `truncated_normal`, `trapezoid`, `cpc_deficit` or `mode_triangle`) and `parameters`. The DMA sheath and aerosol flow scales, `tau_s_s` and `delay_offset_s` take a bounded distribution only |
 | `run.checkpoint` | Configuration | Checkpoint per sweep and stage, bound to the code, procedure, inputs and draw plan |
 | `outputs.validation_conditions`, `outputs.private_file` | Campaign | Conditions written to the validation file and the name of the file with every condition |
 

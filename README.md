@@ -162,7 +162,7 @@ control condition mappings, fits, reference relations, and exports.
 ## Inversion of tandem data
 
 - Readers load SMPS exports, SMPS database records and AAC scans together with their recorded flows, pressure and temperature.
-- Forward models of the classifiers, particle charging, tube losses and counter efficiency turn each scan into a matrix problem.
+- Forward models of the classifiers, particle charging, tube losses and counter efficiency turn each scan into a matrix problem. Raw SMPS scans follow the recorded voltage command, with the laminar transit through the classifier column and the split flow of the counter tube included.
 - Regularized solvers recover the size distribution of each scan. Separate functions give its posterior covariance and fit lognormal peaks.
 - Density calibration, mass integration and group averaging give effective density and mass concentration with intervals.
 - `INV.main_inv_tandem` reads the sweeps of a campaign table and re-processes each through a 2D inversion into effective density against mobility diameter, pooled per condition. Per-setpoint 1D checks run beside it on request.

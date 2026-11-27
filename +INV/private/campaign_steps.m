@@ -491,9 +491,10 @@ else
     end
     one = result.scans{at};
     scan.dilution = dilution_factors(row, one.data);
-    [data, scan.flags] = state_stand_ins(one.data);
+    [data, scan.flags, links] = state_stand_ins(one.data);
     [campaign, sources] = campaign_values(row, cfg);
     scan.config = UTILS.LOAD_MAIN_INV_CONFIG(config_path, data, campaign);
+    scan.config.stand_ins = links;
     scan.flags = [scan.flags, sources];
     one.campaign_dilution_factor = scan.dilution.total;
     scan.export = INV.OBSERVATION(one, scan.config);
@@ -533,7 +534,7 @@ if ~isempty(token)
     data.instruments.impactor_nozzle_cm = str2double(token{1});
     flags = {'impactor_nozzle_cm from the impactor model of the device record'};
 end
-[data, stand_ins] = state_stand_ins(data);
+[data, stand_ins, links] = state_stand_ins(data);
 flags = [flags, stand_ins];
 % The record flags its soft x-ray neutralizer, which stands for its state
 if ~isfield(data.scan, 'neutralizer_on')
@@ -542,6 +543,7 @@ if ~isfield(data.scan, 'neutralizer_on')
 end
 [campaign, sources] = campaign_values(row, cfg);
 c = UTILS.LOAD_MAIN_INV_CONFIG(config_path, data, campaign);
+c.stand_ins = links;
 flags = [flags, sources];
 if ~strcmp(c.mode, 'tandem')
     fail('Mode', 'A campaign run needs the mode tandem.');
@@ -552,15 +554,24 @@ if obs.provisional
     fail('DeadTimeUnit', ['Set observation.dead_time_unit, a campaign run ' ...
         'needs the live time of every bin.']);
 end
+% Bins the observation leaves out, saved with the row of the scan
+flags{end+1} = sprintf(['%d of %d bins before the covered voltage ' ...
+    'history left out, record bins %d to %d kept, uncovered response at ' ...
+    'most %g'], obs.mask.masked_bins, obs.mask.record_bin_count, ...
+    obs.mask.first_record_bin, obs.mask.last_record_bin, ...
+    obs.mask.uncovered_response_max_1);
 end
 
-function [data, flags] = state_stand_ins(data)
+function [data, flags, links] = state_stand_ins(data)
 % Values the instrument record does not hold, taken from the same record....
     % ...The AAC-side gas state takes the DMA sheath state of the scan, the...
     % ...excess flow of the recirculating sheath loop equals the sheath...
     % ...flow, and the impactor on the classifier inlet carries the DMA...
-    % ...aerosol flow
+    % ...aerosol flow. links names, for each substituted scan value, the...
+    % ...scan value it was taken from, so that a kernel draw keeps the...
+    % ...closed sheath loop
 flags = {};
+links = struct();
 s = data.scan;
 pairs = {'aac_temperature_deg_c', 'dma_temperature_deg_c'; ...
     'aac_pressure_kpa', 'dma_pressure_kpa'; ...
@@ -569,6 +580,7 @@ for k = 1:size(pairs, 1)
     if ~isfield(s, pairs{k, 1}) && isfield(s, pairs{k, 2})
         s.(pairs{k, 1}) = s.(pairs{k, 2});
         flags{end+1} = [pairs{k, 1} ' from ' pairs{k, 2}]; %#ok<AGROW>
+        links.(pairs{k, 1}) = pairs{k, 2};
     end
 end
 data.scan = s;
@@ -748,7 +760,8 @@ function key = settings_key(c, obs, weights)
 % Digest of the settings of one bracket scan, its resolved configuration...
     % ...without the reasons of its values and without the logged gas state...
     % ...and the charging temperature taken from it, with its voltage...
-    % ...history, total dilution and bin weights. Counts and time stamp are...
+    % ...command, classifier model, transit time, classifying voltages,...
+    % ...total dilution and bin weights. Counts and time stamp are...
     % ...not part of the configuration. The gas state is bounded apart, in...
     % ...check_gas
 gas = {'dma_temperature_deg_c', 'dma_pressure_kpa', 'aac_temperature_deg_c', ...
@@ -768,8 +781,8 @@ if isfield(c, 'si')
     end
 end
 c = rmfield(c, intersect(fieldnames(c), {'reading', 'provenance', 'pending'}));
-key = INV.RELEASE_GATE('hash', {c, obs.voltage_v, obs.dilution_factor_ratio, ...
-    weights});
+key = INV.RELEASE_GATE('hash', {c, obs.history, obs.transit_model, ...
+    obs.column_transit_s, obs.voltage_v, obs.dilution_factor_ratio, weights});
 end
 
 function gas = gas_state(c)
