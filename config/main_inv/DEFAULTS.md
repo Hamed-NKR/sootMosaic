@@ -242,8 +242,13 @@ statistics change by less than `grid.statistic_tol_sd` (0.25) posterior
 standard deviations and their standard deviations by less than
 `grid.sd_rel_tol` (10 percent). A quarter of a standard deviation is small
 against a 95 percent interval, which spans about four standard deviations.
-The 2D grid starts at 12 points per decade, because its cell count grows with
-the square of the resolution. A grid in effective density and mobility
+The 2D grid starts at 24 points per decade, a provisional working value
+chosen for the tandem sweeps (section 18, grid refinement).
+`grid.grid2d_points_per_decade` is the default of every 2D grid, also of a
+call of GRID_RULE outside the tandem driver, which has neither the
+refinement cap nor the withholding of rows of that driver. At fixed bounds
+twice the resolution gives about four times the cells and about sixteen
+times the storage of a dense covariance. A grid in effective density and mobility
 diameter, used for the direct 2D variant of Sipkens and Corbin (2025,
 Eqs. 27 and 28), is a rectangle in log10 density and log10 mobility diameter
 with the same resolution and the density bounds of this section. Its support
@@ -604,13 +609,31 @@ module is an error. The tandem product excludes the standalone rows, and rows
 marked experimental never enter the predicate. The predicate recomputes every
 decision from the stored counts.
 
-Dependency digest. The SHA-256 over the listed files, hashed with line endings
-normalized (`gate.dependency_files`). The list holds the numerical `+INV`
-files, `UTILS.LOAD_DATASET_SOURCE`, `UTILS.LOAD_VALIDATION_SOURCE` and
-`UTILS.RUN_MAIN_VALIDATION`, the key dictionary and example configuration of
-`config/main_inv` and the instrument files of `config/instruments`. Changes to
-the README, the documentation and unrelated packages do not change it. The
-configuration digest covers the sections named in
+Dependency digest. The SHA-256 over a fixed set of files, hashed with line
+endings normalized. The set is built into `RELEASE_GATE` and holds every file
+whose change can move a number of the inversion.
+
+| Part | Files |
+| --- | --- |
+| Package | every file of `+INV`, its `private` folder and its classes |
+| Physics called from other packages | `TRANSP.CUNNINGHAM` and `TRANSP.FLPROPS` |
+| Configuration resolution | `UTILS.LOAD_MAIN_INV_CONFIG`, `CONFIG_READ`, `CONFIG_MERGE`, `CONFIG_DATA_RULE`, `MODEL_PROFILE`, `MODEL_DEFAULTS`, `CALL_DEFAULTS` and `FILE_SHA256` |
+| Validation sources | `UTILS.LOAD_DATASET_SOURCE`, `LOAD_VALIDATION_SOURCE` and `RUN_MAIN_VALIDATION` |
+| Files the code reads | key dictionary and example configuration of `config/main_inv`, `config/instruments`, `config/profiles` and `config/sources` |
+
+`gate.dependency_files` (empty by default) adds file patterns to that set and
+never removes one. A file listed twice is hashed once, and a removed file
+changes the digest. Changes to the README, the documentation and unrelated
+packages do not change it.
+
+Validation digest. A second SHA-256, over `QA.TEST_INV_COVERAGE` and its
+`+QA/private/cov_*.m` files, binds a gate record to the scenarios, cases and
+rules that produced it. The manifest names the rows and statistics only, so
+a changed scenario (a phantom count, for example) leaves it equal. A record
+of another validation digest is not accepted. The numerical checkpoints do
+not hold this digest, so a change of the suite alone leaves them valid.
+
+The configuration digest covers the sections named in
 `gate.configuration_sections`, the `cpc`, `scan_response` and `penetration`
 sections included. Sample tubes and the charging temperature follow a data set
 and are not hashed.
@@ -683,3 +706,790 @@ They are too few to test a coverage rate.
 
 Phantom parameters, kernel term ranges and count levels of the synthetic cases
 are test inputs. They are project defaults with no measured source.
+
+## 18. Tandem re-processing driver
+
+`INV.main_inv_tandem` re-processes whole tandem sweeps from route A counts.
+The primary estimate is the indirect 2D inversion on a (da, dm) grid. The
+direct inversion on a (rho, dm) grid (Sipkens and Corbin 2025, Eqs. 27 and
+28) runs on the same counts.
+
+Scope of this driver. It reads the sweeps of a campaign table (Campaign
+input below) or resolved synthetic sweeps passed in `opts.Synthetic`. The
+variance-coefficient estimation from repeat groups and diagnostics D3 to D6,
+D8 to D16 and D18 are not part of it.
+
+Analysis set. The scans accepted in the run log with the dispositions member,
+member_workbook_only and revisit form the analysis set, and excluded scans
+leave it. This is a fixed rule of the driver.
+
+Campaign input. A run without `opts.Synthetic` reads the campaign table of
+`campaigns.table`, one row per scan of every sweep. The files depend on the
+machine and the campaign, so their keys are empty in the example.
+
+| Key | Holds |
+| --- | --- |
+| `campaigns.table` | The campaign table |
+| `inputs.campaign_manifest` | Its manifest, with the SHA-256 of the table, the ledger and the schema |
+| `inputs.campaign_ledger`, `inputs.campaign_schema` | The ledger and the schema the table was built from |
+| `inputs.databases` | The instrument databases, matched by SHA-256 to the digest each row names |
+| `inputs.exports_dir` | The exports of scans without a complete record |
+
+The run stops when the table, the ledger or the schema differs from the
+manifest, since a table built from another state of its sources carries
+stale values. Sweeps are assembled from the recorded sweep key, block, step
+order and disposition of each row, never from the setpoint sequence, because
+setpoints wrap around inside a sweep and a setpoint can be revisited. These
+conflicts stop the run.
+
+- A scan key twice in the table, bracket rows included.
+- A block that two sweeps claim, or a sweep with two conditions, campaigns,
+  days or uses.
+- An accepted scan without a sweep or a known disposition.
+- Two sweeps of one day and condition whose record times overlap, first to
+  last route A scan of each.
+
+A scan that was not accepted in the run log leaves the analysis set. Route A
+takes a scan with a linked complete record. A scan without one falls back to
+its MCC-off export, and with neither it leaves the analysis set with reason
+X6. The run record and the metadata keep every input file by name and
+SHA-256 and one entry per table row, bracket rows included, without any path.
+An entry holds the disposition, route and reason of the row, the selected
+state of its scan (AAC temperature and pressure, excess flow, impactor flow
+and nozzle, neutralizer state and the three dilution numbers), the flags of
+its stand-ins and sources and the reasons of its campaign values with their
+ledger ids. A row without a resolved scan keeps NaN in place of its state.
+
+Exposure and state of a record. A campaign run needs
+`observation.dead_time_unit`, so that the exposure of every bin is its live
+time. The counting flow comes from the table row. The dilution ratio of the
+row is the total dilution over the software dilution of the scan, so the
+observation takes the ratio times the software dilution of the record or
+export as the total and applies it once. A record or export without a
+positive software dilution stops the run. The impactor nozzle is read from
+the device record of the database, and the sample tubes of
+`penetration.tubes` in the campaign configuration go to every scan as a
+campaign record. The instrument record holds no AAC-side gas state, no
+excess flow, no impactor flow and no neutralizer state. The AAC-side state
+takes the DMA sheath temperature and pressure of the same scan, the excess
+flow equals the sheath flow of the recirculating sheath loop, the impactor
+on the classifier inlet carries the DMA aerosol flow, and the flag of the
+record for its soft x-ray neutralizer stands for an active neutralizer. Each
+stand-in, the nozzle of the device record and the tubes of the campaign
+configuration are flagged on the scan and saved with its row. Under unity
+counting efficiency a scan window that starts below
+`cpc.unity_bound_min_diameter_nm` stops the run before any kernel.
+
+Sweep trend. Rows with the disposition bracket hold the SMPS-only scans
+before and after a sweep, and each sweep names its own in
+`bracketing_scan_keys`. One bracket may serve two sweeps. The trend is the
+weighted least-squares slope of log T on time, with T the total of a scan.
+
+| Part | Rule |
+| --- | --- |
+| Total | T = sum of w_i c_i / V_i, the bin rates with c_i the counts and V_i the live-time volume of bin i |
+| Weights | w_i are the nominal bin volumes without dead time (flow times bin time over dilution), normalized to sum 1, common to the bracket scans of a sweep and fixed before any count is read |
+| Equal | Every configured value apart from counts, time stamp and gas state (flows, bin time, voltage history, detector mode, dilution, weights) |
+| Bounded | DMA temperatures within 2 K and DMA pressures within 1 percent of each other, the AAC copies alike |
+| Assumed | An unchanged size distribution and instrument response within those bounds |
+
+- For a fixed spectrum, T is the source amplitude times sum of w_i f_i,
+  whatever the dead times of the bins are. Summed counts over summed volume
+  would weight the bins by their live times and move with them.
+- The gas bounds are a project default. Within them the mobility diameter of
+  a voltage bin moves by under about one percent, small beside the
+  scan-to-scan variation the trend already carries in tau_between2. The
+  logged viscosity and mean free path follow the logged temperature and
+  pressure and are not compared themselves.
+- The variance of T sums w_i^2 var(c_i) / V_i^2 over the bins, with the bin
+  variance of section 9, var(c_i) = max(c_i, floor) + gamma2 V_i^2 +
+  tau_within2 c_i^2 and the counts in place of their expectation. The
+  variance of log T is that sum over T^2 plus log(1 + tau_between2) of the
+  scan multiplier.
+- Each trend is kept with its bracket scans, its loadings on their log totals
+  and their variances (`trend_brackets` of the sweep), so that sweeps sharing
+  a bracket can be drawn jointly.
+- A sweep without a bracket scan on both sides gets no trend of its own, and
+  its draws take the trends of the bracketed sweeps of the campaign as their
+  prior.
+- These stop the run: a named bracket scan without a row, a bracket named
+  twice by one sweep, bracket scans of unequal settings or of a gas spread
+  beyond the bounds, and a bin without a finite rate.
+
+Variance coefficients of a campaign. Their estimation from repeat groups is
+not part of this driver, so a campaign run takes the pooled coefficients in
+`opts.VarianceModel` and stops without them. The exports of complete scans
+and their reduction models are not read from a campaign table, so the route
+B gate runs on synthetic input only.
+
+Analysis rows. `tandem.row_group_bins` (5) sums five 20 ms acquisition bins
+into one row of 0.1 s. A 180 s ramp then keeps more than 25 rows within one
+DMA transfer width, and a row stays shorter than the 0.233 s time constant of
+the counter. The acquisition timing stays as recorded, and a row is an index
+set of bins. `tandem.row_block_bins` (1000) bounds the memory of each
+streamed kernel block. The kernel of each scan is built on its acquisition
+bins and summed into rows, so the fitted counts of every bin are at hand.
+
+Weights. The variance of a row is the sum over its bins of
+max(mu_i, f) + gamma2 V_i^2 + tau_within2 mu_i^2 (Sipkens et al. 2023, Eqs. 5
+and 6), with mu_i the fitted counts of each acquisition bin. The first pass
+weights with the counts, floored at `variance.floor_counts`, and the second
+pass with the fitted counts of the first solution. The between-scan term is a
+scan multiplier and stays out of the weights.
+
+Prior family and lambda. The nominal solutions of all sweeps of one
+campaign, detector mode and variant are computed with every family of
+`inversion.prior_families_2d` (or `tandem.direct.prior_families`). Their
+family log-evidences are summed and the family with the largest sum is used
+for every sweep of the group. BAYESF receives the lambda grid of
+`inversion.lambda_grid` (min, max and n relative to lambda_ref, widening when
+`auto_widen` is true, `refine_tol_sd`) and the width flag of
+`diagnostics.lambda_width_max_decades`. Other inversion choices stop the run.
+The lambda posterior of the selected family is represented by nine nodes at
+the probability levels (i - 0.5)/9 with equal weights. Each node inverts the
+piecewise-linear posterior density that BAYESF integrated, cell by cell
+between its lambda points (`INV.BAYESF('quantiles', ...)`, the rule of its
+95 percent limits), so no node leaves the integrated support. A flat density
+on log10 lambda from 0 to 2 puts node i at (2i - 1)/9.
+
+Evidence resolution. BAYESF marks an evidence curve resolved when its
+maximum is interior and its moments changed by less than `refine_tol_sd` before
+the refinements ran out. The driver keeps that mark for the reported
+solution of every sweep, for every outer draw and for the family ranking
+(every family of every sweep of the campaign group, the losing ones
+included), in `lambda_resolution` and `family_evidence_resolved`. Any
+unresolved part leaves the numbers in place and adds `the lambda evidence
+integration is unresolved` to the uncertainty status, which reaches the
+rows, the run combination and the readiness of the validation file (`the
+lambda evidence of <sweep> is unresolved`). The inversions that feed
+diagnostics and intervals carry the mark as well.
+
+| Inversion | Unresolved evidence gives |
+| --- | --- |
+| Sensitivity row | status `incomplete` with the reason, the fit kept. A prior-family row then never enters the family average or the family diagnostic, and the average is also withheld when the reported family is unresolved |
+| Grid check, every refined, extended and expected-count grid | `lambda_resolved` false and a check that does not pass |
+| Paired stage, fitted solutions, replicates and identical estimators | a reason with their count (`unresolved_inversions`) and an incomplete result, never converged |
+
+Nine nodes resolve the
+center and the spread of a posterior a few tenths of a decade wide, and each
+node costs one nonnegative solve. The nodes solve the reduced system
+R x = Q'b of the whitened kernel, which has the same solution and precision
+as the full system.
+
+Ridge. In each mobility column the centroid of log da (indirect) or log rho
+(direct) is taken within `tandem.ridge.window_decades` (0.1667, a sixth of a
+decade) of the column maximum, the window fixed per lambda node. The width
+is a physical one, in decades of the first grid coordinate, so the window
+covers the same range of diameters or densities on every grid. It holds the
+narrow density spread of one population and stays off a second population a
+decade away. The indirect centroid becomes density through RHO_EFF at the
+mean AAC state of the scans of the sweep, with the drawn temperature offset
+and pressure scale of each draw. A centroid nearer than
+`tandem.ridge.edge_decades_min` (0.1667) to the first or last retained cell
+of its column is flagged. A centroid lies inside the cells of its window,
+so its standard deviation cannot exceed half their extent, from the lower
+boundary of the first cell to the upper boundary of the last. A column
+whose linearized centroid SD exceeds that half-width in
+some lambda node, as a nearly empty window gives, is flagged as well. The
+bound is taken in the coordinate of the centroid (log da or log rho),
+node by node and before the mixture, whose SD may be larger when the
+windows of the nodes differ. A flagged column keeps its value and its
+covariance as they are and leaves the fit, the interpolation and the
+validation rows. The bound is a necessary check, a column that passes is
+not shown to be linear by it. The mass in the window over its SD is saved
+beside it. The covariance across columns is the delta
+propagation J C J' per node, mixed over the nodes by the law of total
+variance.
+
+Supported columns. Before any fit, the nominal kernel decides which columns
+the counts inform. The kernel is summed over the rows at the two points of a
+fixed lattice next to the ridge centroid of every column, interpolated
+linearly to the centroid and compared with `grid.support_threshold` of the
+largest value along the ridge. The lattice holds the multiples of 1/96
+decade in the first coordinate, so it does not move with the resolution or
+the origin of the inversion grid. A cell of the inversion grid can be wider
+than the AAC transfer function of one setpoint, so the column sum of a grid
+cell would also count a ridge that lies beside that function, and the answer
+would change with the grid. At 96 points per decade the lattice resolves the
+transfer function of an AAC with a resolution of 10, and the interpolation
+places the edge of that function within one lattice step, 2.4 percent in
+diameter. A column whose centroid has no kernel there lies between the AAC
+extents of the setpoints, where the prior alone places the ridge and the
+posterior covariance does not hold its error. Such columns, edge-flagged
+columns and columns with an invalid centroid covariance are left out of the
+power-law fit and of the validation rows. They are kept in the private file
+as diagnostic columns, each with its reason. The rule is a necessary
+check of support at the centroid of the solution. Where setpoints lie far
+apart the solution of a column between them gathers on the nearest setpoint,
+and such a column passes the rule. Whether its centroid is an unbiased
+density there is a question for the coverage runs at campaign setpoint
+spacing, not one this rule answers.
+
+Density bounds. The grid bounds of the uncorrected coordinate are those of
+`grid.rho_bounds_kg_m3` multiplied by the smallest and largest k(dm) inside
+the scan windows, so that rho/k covers the configured range. k(dm) is applied
+once to the ridge points after the inversion. Its configured relative
+uncertainty is one error common to the campaign, carried to log10 rho by the
+delta method as the loading -u_rel/ln(10) of one campaign factor. A
+calibration data file with a coefficient covariance is refused by this
+driver.
+
+Outer draws. `uncertainty.kernel_term_ranges` lists the drawn terms. Each
+entry names a kernel draw field, the level that shares one value (campaign,
+sweep, step or scan), the distribution and its parameters. Scale fields
+multiply and offset fields add across levels. Distribution `cpc_deficit` is
+uniform between one minus `cpc.unity_bound_max_deficit` and one.
+Distribution `mode_triangle` maps one campaign quantile through the triangle
+of the detector mode of each scan in `cpc.soot_fit.mode_sets`, divided by its
+central value. The example lists the two terms with published ranges, the AAC
+width factor (-12.8 to +17.4 percent, Johnson et al. 2018, p. 662) and the
+counter mixing time (0.233 to 0.39 s). Flow, state, penetration and counter
+terms come from the campaign records. The quantiles are stratified as a Latin
+hypercube within each block of the doubling sequence, the first
+`uncertainty.kernel_draws.start` draws and every doubling forming one block.
+The permutations of a block are seeded by its first draw. The pilot and the
+first doubling have the same size, and with their own seeds they do not
+repeat their combinations of strata. Every seed of the outer draws lies
+below 2^30.
+The scan multiplier is mean-one lognormal with the fractional variance
+tau_between2 of the variance model. The drift factor of a scan is
+exp(b (t - t_bar)), with b the trend of log concentration from the
+bracketing scans and t_bar the exposure-weighted mean scan time. A sweep
+without a bracket takes the mean and spread of the trends of the bracketed
+sweeps of its campaign as an empirical prior. Sweeps of one campaign that
+share a bracket scan draw each bracket log total once per outer draw and
+form their trends from it with their bracket loadings, so the drawn trends
+carry the covariance H Sigma H' of those loadings and bracket variances
+(two adjacent sweeps on one shared bracket correlate at -0.5). Every other
+sweep draws its trend alone as before, and loadings that do not give the
+trend SD of a sweep stop the run. The donors are all sweeps of
+the campaign in the input, also those that `RunKeys` leaves out, and they
+enter the checkpoint binding. A measured trend of zero is a trend like any
+other.
+
+- When no sweep of the campaign has a finite trend, the drift factors of a
+  sweep without one stay at one and no trend is drawn. Its uncertainty is
+  then incomplete with the reason `no finite source trend in the campaign,
+  the drift is not drawn`, which reaches every row of the sweep, its run
+  combination and the readiness of the validation file (`the source trend
+  of <sweep> is unknown`).
+- `trend_source` of a result says which case holds, `measured`, `campaign`
+  or `none`.
+
+Convergence. The first `uncertainty.kernel_draws.start` draws (20) are a
+pilot. All sweeps and variants of a campaign take the same draws and double
+together, with at most four doublings. After each block every reported
+standard deviation is computed twice, from the first half of the draws and
+from all of them, each time with its own posterior average, its own used
+columns and its own power-law fit, so a change in any part of the
+uncertainty shows. The draws stop when the SDs of the ridge points and of
+log10 rho_ref and Dm of every sweep, and the checks of the campaign
+covariance described next, change by less than
+`uncertainty.kernel_draws.sd_rel_tol`. Fewer than four draws, a reached cap
+or doubling switched off leave the status incomplete. When the used columns
+of the half and the full summary differ, the estimator itself changed. That
+case is named in the status and never read as a stable covariance.
+
+Shared uncertainty. Draws of the same index are paired across the sweeps of a
+campaign, since every campaign-level term takes one value per draw. The
+outer-draw covariance of the stacked parameters (log10 rho_ref and Dm) of all
+sweeps of a campaign, and that of their stacked supported ridge points, are
+taken from the paired draws and factored as U sqrt(L), with the identity as
+factor covariance. These factors and the k(dm) factor are the shared terms
+of the run combination. The posterior part stays within each sweep. Each
+covariance is checked on the quantity that reads it, half of the draws
+against all of them.
+
+- Parameters. The run combination of the sweeps of each condition is
+  computed from all draws and from their first half, each with its own
+  estimates, posterior parts and shared factors. The SDs of the pooled mean
+  and the half-widths of its interval must agree within the tolerance. The
+  weights, the between-sweep covariance and the interval scale of the
+  combination depend on the covariance and on the estimates, so a plain mean
+  of the sweep parameters would not test the reported result.
+- Points. The SDs of the power-law parameters fitted to the stacked ridge
+  points of each condition with their full covariance must agree within the
+  tolerance. This is the kind of fit that later reads the validation rows.
+
+Inside a campaign both checks drive the doubling. A condition that spans
+campaigns is checked again in the combine stage across all its campaigns,
+each with its own first half. That check sets the status of the combination
+and drives no further draws, since each campaign has already stopped.
+
+A sample covariance of N draws has rank N - 1 at most. The share of the
+second-half variation, taken about the mean of the first half, that lies
+outside the span of the first half is reported beside the checks as a
+diagnostic. It is an average over all directions and does not bound a single
+fitted direction, which is what the two checks above test. The factors are
+the centered draws over sqrt(N - 1), one factor per draw, so no direction
+is cut, however small it is beside the others. The point fit of the check
+reads the covariance the factors give. Each entry of that covariance is
+compared with the sample covariance on the scale of the SDs of its two
+rows, and a difference above 1e-8 marks the block incomplete. No shared variance moves
+into the independent blocks. The standardized physical value of every
+campaign-level draw is kept beside the results.
+
+Statuses. Three statuses, each named for what it covers and each either
+converged or incomplete with every reason, the variant comparison also
+`not run` without the paired stage and `not evaluated` when its intervals
+are not computed. Rows and the covariance blocks
+of a sweep carry all three. A combination carries `combination_status` and
+the `variant_comparison_status` of each of its sweeps. The uncertainty
+status belongs to a sweep and is not repeated there.
+
+| Status | Covers |
+| --- | --- |
+| `uncertainty_status` | the ridge points of a sweep, its own SDs and the point covariance of its campaign |
+| `combination_status` | the run combination of a condition, its sweeps, the parameter covariance of their campaigns, their grid checks and the half against full check |
+| `variant_comparison_status` | the paired comparison of the two variants of a sweep, `not run` without the paired stage, `not evaluated` under within-bin excess terms |
+
+None of them stands for the others. A campaign block states only whether
+its own checks passed (`parameters_complete`, `points_complete`).
+
+Power law. `tandem.power_law.reference_dm_nm` (300 nm) is the reference
+diameter of the generalized least-squares fit of log10 rho on log10(dm/300).
+It lies inside the window of most tandem sweeps, and rho_100 is reported
+beside it. The fit uses the full covariance of the supported points, scaled
+to their correlation matrix before it is decomposed, so the size of one
+variance cannot push the directions of the other points below the cut. A
+direction of the correlation matrix with an eigenvalue below 1e-10 of the
+largest is dropped and the retained rank is reported. A point with a very
+large variance still acts on the fit through its correlations with the
+other points. Columns with an invalid centroid covariance are therefore
+removed before the fit (paragraph Ridge).
+
+Grid check. `tandem.grid_check` (true) runs GRID_CONVERGE on the nominal
+solution of every sweep and variant, on a grid refined by
+`grid.refine_factor` and one extended by `grid.extent_step_decades`, with
+the expected counts of the nominal solution and with the measured counts.
+The checked solution uses the prior family pooled over the campaign, so the
+check describes the estimator that the sweep reports. The compared
+statistics are log10 rho_ref and Dm, fitted on every grid to its own
+eligible columns (inside the edge distance and informed by the counts) with
+the posterior covariance and the k(dm) factor, and the ridge at the fixed
+diameters of `tandem.ridge.comparison_dm_nm`. The columns of a refined grid
+sit at other diameters than those of the result, so the fitted parameters
+are the statistics that every grid defines. The ridge window and the edge
+distance are widths in decades and are the same on every checked grid. A
+fixed diameter is interpolated linearly in log dm as H y with covariance
+H C H'. Both neighbouring columns of the diameter, or its own column, must
+be eligible on every checked grid. Neighbours are columns next to each
+other on the dm lattice of the grid, so a column that is flagged or absent
+from the ridge leaves a gap. A diameter outside the columns, on an
+ineligible column or across a gap is listed as unsupported and fails the
+check, never extrapolated. A grid with fewer than two eligible columns
+leaves the check unsupported.
+
+Grid refinement. The 2D grid starts at `grid.grid2d_points_per_decade` (24),
+or `tandem.direct.points_per_decade` (24) for the direct variant. Both
+values and the single refinement are provisional working choices that weigh
+the resolution of the check against its cost. On one synthetic sweep
+(table below) 12 cells per decade put the fitted parameters several
+standard deviations off and 24 did not. A cell at 24 cells per decade
+is still wider than the AAC transfer function of one setpoint, so the
+starting grid is not assumed to be fine enough. When the resolution part of
+the grid check fails, the grid of that sweep and variant is refined by
+`grid.refine_factor`, and the nominal solution with the pooled family and
+the check are repeated, at most `tandem.grid_refine_max` (1) time, which
+reaches 36 cells per decade. One refinement bounds the cost. On the
+synthetic sweep an inversion at 36 cells per decade took three to five
+times as long as one at 24. The evidence of the prior families is then
+summed again on the grids the sweeps ended on. A sweep whose family changes
+there is solved and checked once more, so the saved check always describes
+the reported solution. The outer draws, the paired stage and every later
+product use the grid the sweep ended on. The number of refinements, the
+cells per decade and the ridge widths are saved with the result.
+
+The table holds what one synthetic sweep of twelve setpoints a factor of
+1.17 apart gave with this estimator.
+
+| Cells per decade | log10 rho_ref and Dm against their true values | Check against the next grid |
+| --- | --- | --- |
+| 12 | about five standard deviations off | fails |
+| 24 | within half a standard deviation | fails narrowly, shifts of up to 0.28 posterior SD against 0.25, SD changes of 10 to 18 percent against 10 |
+| 36 | within 0.7 standard deviations | fails, shifts of up to 0.33 posterior SD, SD changes of 13 to 20 percent |
+
+On this sweep the estimates at 24 and 36 cells per decade lie inside their
+reported intervals and move by a quarter to half a posterior SD between
+grids. Two grids of 36 cells per decade with shifted cells give Dm 2.415
+and 2.401. The posterior SD of the fit shrinks by 13 to 20 percent with each
+refinement, while the SD of a ridge point grows by about 10 percent and the
+correlation of neighbouring points goes from about zero to about -0.2. The
+cause of the shrinking SD is not resolved. Neither grid passes the check as
+it stands, so a run at these resolutions reports its rows in the private
+file only. The numbers were taken before columns that fail the bound on the
+centroid covariance were removed from the fit. They are observations on one
+fixture. They establish neither the coarsest adequate resolution nor the
+coverage of the intervals, and they validate none of the defaults.
+
+A failed extent, a check that still fails after the last refinement and a
+check that was not run are never mended silently. Every row carries the
+outcome in its `grid_check` column (passed, failed, not run or unsupported
+comparison). Rows of a grid whose check failed or had no supported
+comparison stay out of the validation file. Rows of a run without the
+check stay in, and the file then says that it is not ready.
+Each check costs six inversions per sweep and variant, each with its support
+lattice, and can be switched off for development runs.
+
+Sensitivity rows. `tandem.sensitivity_rows` reruns the nominal solution of
+every sweep and variant with one setting changed. The prior family is held in
+every row but those of `prior_family`. The default lists all five rows, and
+an empty list runs none.
+
+| Row | What changes |
+| --- | --- |
+| `tau_s_upper` | Upper end of the mixing-time term of `uncertainty.kernel_term_ranges` |
+| `charge_models` | Every entry of `charging.sensitivity_models`, one row each |
+| `impactor_cases` | Cut factor and sharpness cases of a nozzle outside its published flow range |
+| `unweighted` | Unit weights |
+| `prior_family` | Every other prior family of the sweep, one row each, then their average |
+
+Each row and the unperturbed nominal solution are fitted at the same columns
+with the same covariance, and their difference is reported. The rows never
+enter an interval. A charge model without published fractions for the charge
+states the tail needs is reported as not evaluated with its reason, and any
+other error stops the run.
+
+- Every used column of the reported result must be present, finite and used
+  (clear of the edge and of the covariance bound) in the ridge of the row.
+  Otherwise the row is not evaluated and names the diameters it lacks or
+  flags, and a nominal ridge that lacks one leaves every row not evaluated.
+  The `unweighted` row is judged by the edge flag alone, since unit weights
+  give its posterior no noise scale for the covariance bound.
+- The family average is computed only when every family row is evaluated
+  on that complete set, otherwise it is not evaluated as well.
+- Only evaluated rows reach the family diagnostic.
+
+Prior-family rows. The reported family is the one pooled over the campaign
+(section 8). The `prior_family` rows show what that choice moves in one
+sweep. Every other family is solved on the nominal kernel with the row
+weights of the reported solution. The evidences of the families then share
+one whitening and can be compared within the sweep. The last row is the
+average of the fits over all families, each weighted by its share of the
+evidence of that sweep, the posterior model probability under equal prior
+odds (Kass and Raftery 1995, Eqs. 16 and 18). The power-law fit is linear in
+the ridge at fixed columns and covariance, so this average equals the fit of
+the averaged ridge. Each row saves the share of its family, and
+the average row the share of the reported one. The family diagnostic of
+section 13 reads these rows and flags a change above
+`diagnostics.statistic_difference_sd` SDs of the reported fit.
+
+Variant difference. The paired stage works on the nominal kernel and on the
+kernels of the outer draws of the 2D stage. Both stages take their draws
+from one plan, and the paired stage checks the digest of every draw against
+the one the 2D stage saved. On each kernel it fits both variants, then draws
+`tandem.paired.replicates` (200) replicate count sets from the fitted counts
+of the indirect solution and inverts each with both variants, with the
+weights held at the fitted solution of that kernel and lambda and family
+reselected. Both enter one statistic, the centroid of log rho inside a fixed
+window per column around the direct nominal ridge, after the indirect
+solution is mapped onto the direct grid. Column differences are compared on
+the columns that both variants support. The two grids may hold other
+mobility columns, since each is refined on its own. A column of the
+statistic then needs the direct variant to use it, and the indirect variant
+to use the same column or both of its neighbours. A missing indirect column
+is never taken as support, and no gap is bridged. The differences of
+log10 rho_ref and Dm come from the reported estimator of each variant, its
+generalized least-squares operator applied to the replicate ridge on its own
+supported columns at the AAC state of the draw. An unweighted line in
+log10(dm/300) through the compared column differences is kept beside them as
+a diagnostic. The variance of a difference is the mean replicate variance
+over the outer draws plus the variance over the outer draws of the mean
+difference, and every difference is reported with its 95 percent interval.
+The two estimators load the one calibration factor of k(dm) through their
+own columns, which may differ in number and in their share outside the
+calibrated range. The parameter difference therefore adds
+(l_i - l_d)(l_i - l_d)', the outer product of the difference of their k(dm)
+loadings, to its covariance. It is kept apart in
+`parameter_difference_parts` (`draw_variance` and `k_covariance`) and enters
+the reported SDs, the intervals and both convergence checks below. The
+column differences compare one diameter in both variants, where the factor
+cancels.
+The replicates double until the variance of every compared column and of
+both parameters changes by less than 10 percent against the first half of
+the replicates, with the mean differences of that half recomputed, and with
+at most three doublings. The result is incomplete, with each reason listed,
+with fewer than four replicates, at the replicate cap, with fewer than four
+outer draws, when the variance from half of the outer draws differs by more
+than 10 percent, when the outer draws of the 2D stage are incomplete, when a
+replicate ridge misses a fitted column, or when an eligible column has no
+finite difference on some kernel. The replicate counts are Poisson. A
+variance model with a nonzero `gamma2_cm6_inv` or `tau_within2_ratio2`, in
+its pooled value or any of its draws, adds noise within the bins that these
+replicates do not carry. Its paired result is then `not evaluated` with that
+reason, its SDs and intervals are NaN, no variant agreement is judged, the
+replicates do not double and the mean differences stay as point estimates.
+The indirect variant run twice through the
+pipeline on the first replicate of every kernel gives a difference of
+exactly zero. Replicate seeds fill one range per sweep, kernel and
+replicate, in the order of the sweeps of the run, so no two replicates of a
+run share a seed. The ranges start at 2^30, above every seed of the outer
+draws, so a replicate never repeats the random numbers of a draw. A column whose mean difference exceeds
+`diagnostics.variant_difference_sd` standard deviations is flagged.
+
+1D checks. `tandem.variants` may also list `peak_fit_1d` and
+`full_kernel_1d`, two per-setpoint estimates kept beside the 2D variants as
+checks. The default list holds the 2D variants only. Stage `one1d` runs the
+listed checks per sweep after `two2d`, on the route A scans of the analysis
+set.
+
+| Check | Mobility diameter of a scan | Its standard deviation |
+| --- | --- | --- |
+| `peak_fit_1d` | CMD of one latent lognormal population through the full 1D kernel, `INV.PEAK_FIT` with the settings of `peak_fit` (Kiasadegh et al. 2026, Sec. 3.3) | Fisher information when the profile check confirms it, otherwise the interval bootstrap of `INV.PEAK_FIT` |
+| `full_kernel_1d` | Count median of the evidence-selected 1D inversion (Sipkens et al. 2020, parts I and II), Tikhonov families of `inversion.prior_families` pooled over the scans of the sweep, analysis rows and two-pass weights as in the 2D stage | Delta propagation of the posterior covariance at the selected lambda |
+
+- Settings. The fit settings (`peak_fit`, the interval settings of
+  `uncertainty`) and the seed are those of the procedure file. The
+  configuration of a scan gives its instrument state.
+- Density. The diameter and the AAC setpoint of the scan give the density
+  through RHO_EFF at the AAC state of that scan (Tavakoli and Olfert 2014,
+  Eqs. 3 to 5 and 7), and k(dm) is applied once.
+- Cost. The population test of `INV.PEAK_FIT` dominates. With
+  `peak_fit.max_populations` 2 and its 200 replicates a synthetic test scan
+  of 66 bins took minutes, with one population seconds. The full-kernel
+  check took seconds per scan, after one support search per group of scans.
+- Grid and impactor. Each scan gets its 1D grid from the support of its
+  kernel (GRID_RULE). Scans whose settings agree apart from the AAC
+  setpoint, which the 1D kernel does not read, share one support search.
+  The kernel needs a density to place the aerodynamic impactor cut in
+  mobility diameter. It takes the relation of the primary 2D fit of the same
+  sweep, before k(dm) and inside the density bounds of the 2D grids, which
+  is why the stage follows `two2d`. Two sensitivity rows refit the sweep on
+  the same grids with the lower and the upper bound in its place.
+- Families. The full-kernel check leaves out the exponential-distance
+  family of `inversion.prior_families`. The driver runs the Tikhonov
+  inversion in every stage (`inversion.method`). A nonnegative solve that
+  stops short of its optimality tolerance is reported as not evaluated with
+  its reason, for the check or for the sensitivity row it belongs to, and
+  the run goes on.
+- Low counts. The interval bootstrap costs at least 300 refits of a scan.
+  It runs only where the Fisher interval is unresolved or differs from the
+  profile interval by more than 10 percent of its width, the check that
+  `INV.PEAK_FIT` already makes. A scan whose two intervals agree keeps the
+  Fisher interval. A fit at its width guard or at an end of the grid has no
+  interval, and neither has a count median whose linearized SD exceeds half
+  the extent of the grid, as a nearly empty median cell gives. Such a scan
+  is named and leaves its step.
+- Steps. `INV.GROUP_AVG` averages the scans of one setpoint step. The
+  variance of log10 dm of the step is the larger of the repeat term (sample
+  SD over the root of the scan count) and the mean fit variance over the
+  scan count. Two or three scans give a noisy repeat term, and the fit
+  variance is its floor from counting. A step of one scan keeps its fit
+  variance, and a revisited setpoint is a step of its own.
+- Fit. `INV.POWER_FIT` fits the steps of the sweep. An error of the
+  diameter moves a point along the density relation of its setpoint, of
+  slope s between -1 and -2 in log10 rho against log10 dm, so its residual
+  about a line of slope b has the variance (s - b)^2 var(log10 dm). The
+  fit uses this effective variance, iterated in b, with the k(dm) loading
+  added as for the ridge points.
+- Setpoint shift. The particles of one setpoint spread over the AAC band
+  and over the densities of one diameter, and the slope of the size
+  distribution tilts that spread. The fitted diameter then sits off the
+  diameter of the setpoint, upward below the mode of the size distribution
+  and downward above it. To first order the shift of ln dm is m/q + g V,
+  the mean of a product of two lognormal functions (Stolzenburg and McMurry
+  2008, Eqs. C.5 and C.7) for a peak much narrower than the size
+  distribution.
+
+  | Term | Meaning | Source |
+  | --- | --- | --- |
+  | m | Offset of the mean of the AAC band in ln tau from the setpoint time | Quadrature of `INV.TFER_AAC` (Johnson et al. 2018, Eqs. 7 and 12 to 15) |
+  | q | Change of ln tau with ln dm along the density relation | b - s, the two slopes of the fit |
+  | V | Variance of ln dm of the classified peak | ln^2 GSD of the peak fit. For the inverted distribution a normal-equivalent width, the squared half distance between its quantiles at 15.9 and 84.1 percent. The tails of a regularized solution do not reach it, but regularization can still move those quantiles, so it stands in for the variance without recovering it |
+  | g | Slope of the size distribution in ln dm at the point | The classified number of a setpoint is the size distribution times the band area over q (Eq. C.10). The numbers are brought to one time with the source trend of the sweep. A polynomial of at most second order in ln dm through those values, a lognormal size distribution, gives the slope |
+
+  The shift is taken off each used point along the density relation of its
+  setpoint, and the range flag and uncertainty of k(dm) are taken at the
+  shifted diameter. The k(dm) factor of a moved point is the ratio of its
+  two moved densities, the factor at the shifted diameter to first order
+  in the shift. A row keeps the fitted diameter beside the shifted one.
+
+  Uncertainty, in two parts that the fit reports apart.
+
+  - Propagated part. The shift depends on the fitted slope b through q and
+    on the numbers and diameters of every setpoint through g, so shift and
+    fit are one estimate, iterated until the slope of the fit equals the
+    slope the shift was computed with. Its covariance is the first-order
+    propagation through that whole estimate, by central differences in
+    the diameter, number and peak variance of every point, with the
+    covariance of these three per point, the SD of the source trend and
+    k(dm). A diameter carries the slope of its setpoint relation, its band
+    and its k(dm) loading with it, through their changes with the
+    diameter. The SD of a point and of its difference from the primary
+    relation come from the same propagation, so they hold the uncertainty
+    of the shift.
+  - k(dm) of a moved point. With unequal loadings k(dm) changes the fitted
+    slope, the slope changes the shift, and the shift moves both
+    coordinates of every point. The loading of a moved point is therefore
+    propagated like that of the parameters, and its density part is the
+    calibration uncertainty a row reports. The weights of the fit keep the
+    direct loading at the shifted diameter.
+  - Covariance of diameter, number and peak variance of a scan. For the
+    peak fit from the information matrix of its parameters, for the
+    inverted distribution from its posterior covariance at the selected
+    lambda. Where the interval bootstrap gives the diameter interval, the
+    joint covariance is not known. The bootstrap returns its limits, not
+    its replicates, and marginal spreads are not joined with borrowed or
+    assumed correlations. The scans of a step are taken as independent,
+    and their repeat covariance is not estimated.
+  - Withheld. A used point without a known joint covariance withholds the
+    fit of its check, and the status names the scans and the reason. The
+    points stay moved, and their SD and k(dm) loading, which only the
+    propagation gives, are left empty.
+  - Model part. A standard deviation of `tandem.setpoint_shift_rel_sd`
+    (0.5) times the slope term g V per point stands for the error of the
+    first-order term. It is a provisional project default and not a
+    calibrated coverage. On synthetic sweeps drawn from a finely gridded
+    aerosol the width of the fitted peak lay up to 30 percent below the
+    true spread of the classified particles, and what was left after the
+    shift was 0.07 to 0.56 of g V. The model part vanishes where g is zero
+    and holds nothing for the band offset m/q, whose uncertainty belongs to
+    the kernel terms of the outer draws.
+
+  When the shift is not applied. Without finite numbers, peak widths and
+  bands at every used point, with q not positive, or where the shift
+  exceeds one standard deviation of the classified peak, the fit stands on
+  the fitted diameters and the status says that the shift was not
+  resolved. The one-SD limit is a provisional guard. A small shift does not
+  by itself show that the peak is narrow enough for a first-order term. An
+  estimate that does not settle gives no fit.
+
+  What the status names. Two setpoint diameters leave the curvature of the
+  size distribution unidentified, three leave its lognormal shape untested.
+  Numbers without a source trend are used as they are. A second population
+  found by the test of `INV.PEAK_FIT`, a population test that did not run
+  or was not resolved, and a lambda that was not resolved are named, since
+  the shift assumes one smooth size distribution and one peak. The
+  full-kernel check keeps whether the evidence behind its pooled family
+  ranking was integrated to `inversion.lambda_grid.refine_tol_sd`. An
+  unresolved ranking or scan adds `the lambda evidence integration is
+  unresolved`, the reason of the 2D rows.
+- Agreement. Each used point is compared with the primary relation at its
+  own diameter, and the fitted parameters with those of the primary fit.
+  Of k(dm) only the difference between the loading of the check and that
+  of the primary fit stays in the SD, at a point and for the parameters.
+  At a point the loading of the check is that of the moved point, its
+  density part less the primary slope b times its diameter part. A
+  point further than `diagnostics.variant_difference_sd` standard
+  deviations is flagged. The SD adds the variances of the two estimates as
+  if they were independent. They share the counts, and their covariance,
+  of either sign, is not estimated.
+
+What the intervals leave out. The intervals of the checks hold the fit, the
+repeat scatter of a step, the setpoint shift and k(dm).
+
+- No outer draws of the kernel terms, the scan multipliers and the drift.
+- The full-kernel check is conditional on its selected lambda and family,
+  the peak fit on one population. A second population found by the test of
+  `INV.PEAK_FIT` is named in the status.
+- The setpoint shift is a first-order term. It assumes one size
+  distribution that is lognormal across the setpoints of the sweep, a
+  classified peak much narrower than it and a source that changes only by
+  the trend of the sweep. The interval does not cover a departure from
+  these, the status names the ones the sweep can show. One synthetic sweep
+  with fixed seeds holds the truth inside its interval in the tests, which
+  is a check of the term and not a coverage rate. Without the shift the
+  densities of single setpoints lay up to
+  0.02 decades, about 5 percent, off the true relation on the synthetic
+  sweeps of the tests (setpoints a factor of 1.8 apart, AAC resolution 10),
+  where the fit SD of a scan is 0.1 to 0.8 percent. The 2D inversion
+  resolves the transfer width and needs no such term.
+
+The rows of the checks therefore carry `incomplete, no outer kernel draws`
+as their uncertainty status. They go to the private file with `point_kind`
+`setpoint` and never to the validation file, the run combination or the
+paired stage. Fallback scans stay out of the checks.
+
+Run combination. `INV.COMBINE_RUNS` pools log10 rho_ref and Dm of the sweeps
+of each condition. The between-sweep covariance comes from restricted maximum
+likelihood with the within-sweep and shared covariance known. The interval is
+the refined method of Jackson and Riley (2014, Section 3, Eqs. 8 and 9) at
+the 95 percent level. Campaign shifts beyond the shared factors are part of
+the between-sweep covariance.
+
+Validation file. The validation file holds the rows of the primary
+variant. Rows of a grid whose check failed or had no supported comparison
+are withheld, since their intervals hold no term for the grid. They stay in
+the private file with their `grid_check` value. Rows whose check was not
+run are kept, and the file is then marked not ready. The
+metadata of both files carry `readiness`, with `ready`, the reasons, and the
+ids of the withheld rows. The file is not ready when a row was withheld,
+when the grid check of a kept row was not run, or when the uncertainty of a
+kept row is incomplete. A reader of the file checks `ready` first.
+
+Routes. The raw 20 ms counts of complete records enter the 2D kernels
+(route A), a fixed rule of the driver. A scan of an
+incomplete record is a fallback scan with flag F3. It never enters a 2D
+kernel, and it needs its export. The route B gate runs per campaign over the
+complete scans that carry an MCC-off export and its reduction model. Each
+such scan is fitted by PEAK_FIT on its raw counts and in export space
+(E[y] = f D R C A x) with one population, since the population screen belongs
+to the reported per-setpoint fit, and the route difference is the log10 ratio
+of the two CMD values. `tandem.route_b_gate.paired_replicates` (200) replicate count sets
+from the route A fit are reduced by the same model and fitted by both routes,
+which gives the null mean and SD of the difference of each scan, so a
+difference between the two estimators under a correct reduction is allowed.
+The standardized differences give the bias B (mean z) and the scatter S (mean
+z^2). `tandem.route_b_gate.null_realizations` (2000) joint null realizations,
+one replicate per scan each, give their null distributions, and the gate
+passes when both lie inside the central `tandem.route_b_gate.null_level`
+(0.995). A correct reduction then fails with probability of about 0.01. The
+gate is provisional and its validation is pending. Its fits take one
+population, its replicate counts are Poisson with the count variance
+max(mu, floor), and a variance model with nonzero repeat terms stops the
+run when exports are present. The specified physical mismatches (another
+charge table, the other counter array, a delay offset of 0.3 s), correct
+reductions with several populations and the coverage of fallback intervals
+are not tested yet. A pass therefore never permits the numbers of a
+fallback scan, and every route result lists these restrictions. The
+route row takes the difference of the setpoint densities of the two routes
+(RHO_EFF at the setpoint and each fitted CMD) and fits a straight line in
+log10(dm/300) through it, whose intercept and slope are the shifts of log10
+rho_ref and Dm. Fallback scans are reported with the gate decision and stay
+out of every reported mean of this driver.
+
+Charge states. Before any kernel the driver evaluates the adaptive charge
+tail of every scan configuration at the window top. A `charging.tail_tol`
+at or above the charged fraction of the recorded polarity leaves CHARGE_FRAC
+with no charge state at all, which would give an all-zero kernel, so such a
+configuration stops the run with a message that names the tolerance.
+
+Release. The procedure file is loaded without campaign values, and its
+dependency and configuration digests go to `INV.DIAGNOSE('release', ...)`
+together with the gate record of `opts.GateRecord` (a MAT or JSON file, or a
+structure), whose file name, SHA-256 and record id enter the run record.
+Every scan configuration is compared with the procedure section by section
+under the configuration digest. A section filled from a data set differs, and
+the run is then not releasable until that configuration is validated on its
+own. A release request (`opts.Release`) always needs a passing gate record of
+the same digests and stops the run before any inversion when the run cannot
+release, while `opts.Release` false records the decision only. The sample
+tubes and the charging temperature describe the data set and stay outside the
+digest. A synthetic run is never releasable.
+
+Checkpoints. `run.checkpoint` writes one file per sweep and stage, one for
+the route gates, bound to every input including exports, reduction models and
+fallback scans, and one for the run combination. Fallback scans of a result
+always come from the current inputs. Each is bound to the dependency digest, the
+procedure file and its configuration digest, the digest of the resolved
+inputs of all sweeps (numerical scan configurations included, local paths
+reduced to file names) and the draw plan (seed, draw settings, drawn terms,
+variance model, trend donors of each campaign). A checkpoint of other code,
+inputs or settings stops a
+resume or a later stage. Files are named by a digest of the sweep key and the
+stage and are written under a temporary name and then moved into place. The
+draws of every sweep are also saved after each block under the same binding,
+so an interrupted campaign continues from its last finished block.
+
+Outputs. `outputs.validation_conditions` limits the validation file to the
+listed conditions, and `outputs.private_file` names the file with every
+condition and variant. The validation file holds the supported rows of the
+primary variant with their covariance blocks matched by row id. The private
+file also holds every variant, the rows and results of the 1D checks, the
+diagnostic columns, the sensitivity rows,
+the grid checks, the paired results, the route gates and the convergence
+status. A commit id and the peak memory per stage are not recorded yet.
+
+Sweeps. `tandem.sweep_gap_max_min` (30 min) flags a gap between consecutive
+steps longer than a pause for a setpoint change. `tandem.expected_run_count`
+stops a run whose input yields another number of sweeps.

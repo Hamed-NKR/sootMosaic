@@ -1,0 +1,149 @@
+function out = ridge_summary(draws, support, cfg, key)
+% "ridge_summary" pools the ridge of the outer draws of one sweep.
+% ----------------------------------------------------------------------- %
+%
+% Inputs:
+%     draws: Structure array, one element per outer draw, with dm_nm,...
+%         ...log10_rho, covariance and use of the ridge of that draw, and...
+%         ...optionally column_index (the place of every column on the dm...
+%         ...lattice of the grid), edge_ok and linear_ok (the two reasons...
+%         ...a column is not used) and window_mass_ratio (the mass in the...
+%         ...ridge window over its SD)
+%     support: Structure with dm_nm and supported, the columns the counts...
+%         ...inform, fixed from the nominal kernel before any fit
+%     cfg: Resolved configuration with the k(dm) calibration and...
+%         ...tandem.power_law.reference_dm_nm
+%     key: Sweep key for messages
+% Outputs:
+%     out: Ridge points over the draws (dm_nm, log10_rho after k(dm),...
+%         ...log10_rho_raw, centers per draw, column_index, the smallest...
+%         ...window_mass_ratio over the draws), the...
+%         ...posterior, outer-draw...
+%         ...and total covariance, the k(dm) loading, the used columns,...
+%         ...the power-law fit of the used columns with its operator, the...
+%         ...parameters of every draw and the posterior and draw parts of...
+%         ...the parameter covariance. convergence holds the relative...
+%         ...change of the reported SDs between the first half of the...
+%         ...draws and all of them, and point_set_changed when the used...
+%         ...columns of the two differ. half holds the parts of the...
+%         ...half-sample summary that the campaign covariance and the run...
+%         ...combination compare
+% ----------------------------------------------------------------------- %
+% Method: Mean ridge over the draws, mean conditional covariance as the...
+%     ...posterior part and the covariance of the draw centers as the...
+%     ...outer part (law of total variance). k(dm) once with its relative...
+%     ...uncertainty by delta propagation, Kiasadegh et al. (2026, Eqs. 33...
+%     ...and 34). Power law by generalized least squares (POWER_FIT). The...
+%     ...half-sample summary repeats every step on the first half of the...
+%     ...draws, with its own posterior average, used columns and fit, so a...
+%     ...change of any part of the reported uncertainty shows. A change of...
+%     ...the used columns between the two is reported on its own, since it...
+%     ...changes the estimator and not only its precision.
+
+count = numel(draws);
+out = summary_of(draws, support, cfg, key);
+change = struct('change', Inf, 'point_change', Inf, 'parameter_change', Inf, ...
+    'draws', count, 'point_set_changed', false, 'half_only_dm_nm', zeros(0, 1));
+out.half = [];
+if count >= 4
+    half = summary_of(draws(1:floor(count/2)), support, cfg, key);
+    % Columns of the full summary inside the half-sample summary
+    [~, at] = ismember(out.dm_nm(out.use), half.dm_nm);
+    full_sd = sqrt(diag(out.posterior_covariance+out.outer_covariance));
+    half_sd = sqrt(diag(half.posterior_covariance+half.outer_covariance));
+    change.point_change = max(relative_change(half_sd(at), full_sd(out.use)));
+    change.parameter_change = max(relative_change( ...
+        sqrt(diag(half.fit.draw_covariance)), sqrt(diag(out.fit.draw_covariance))));
+    change.change = max(change.point_change, change.parameter_change);
+    % Columns that only the half-sample summary uses
+    change.half_only_dm_nm = setdiff(half.dm_nm(half.use), out.dm_nm(out.use));
+    change.point_set_changed = ~isempty(change.half_only_dm_nm);
+    out.half = struct('draws', floor(count/2), ...
+        'posterior_use', half.posterior_covariance(at, at), ...
+        'theta', half.fit.theta, 'theta_draws', half.fit.theta_draws, ...
+        'theta_posterior', half.fit.posterior_covariance, ...
+        'k_loading', half.fit.k_loading);
+end
+out.convergence = change;
+end
+
+function out = summary_of(draws, support, cfg, key)
+% Summary of one set of draws
+count = numel(draws);
+% Columns defined in every draw
+common = draws(1).dm_nm;
+for d = 2:count
+    common = intersect(common, draws(d).dm_nm, 'stable');
+end
+nc = numel(common);
+centers = zeros(nc, count);
+within = zeros(nc, nc, count);
+usable = true(nc, 1);
+edge_ok = true(nc, 1);
+linear_ok = true(nc, 1);
+mass_ratio = NaN(nc, 1);
+for d = 1:count
+    [~, ids] = ismember(common, draws(d).dm_nm);
+    centers(:, d) = draws(d).log10_rho(ids);
+    within(:, :, d) = draws(d).covariance(ids, ids);
+    usable = usable & draws(d).use(ids);
+    % The two reasons a column is not used, where the draws name them
+    if isfield(draws, 'edge_ok') && isfield(draws, 'linear_ok')
+        edge_ok = edge_ok & draws(d).edge_ok(ids);
+        linear_ok = linear_ok & draws(d).linear_ok(ids);
+    else
+        edge_ok = edge_ok & draws(d).use(ids);
+    end
+    if isfield(draws, 'window_mass_ratio')
+        mass_ratio = min(mass_ratio, draws(d).window_mass_ratio(ids));
+    end
+end
+% Place of the common columns on the dm lattice. Without it the place in...
+    % ...the first draw stands in, so a column that another draw lacks...
+    % ...still leaves a gap
+[~, place] = ismember(common, draws(1).dm_nm);
+if isfield(draws, 'column_index'), place = draws(1).column_index(place); end
+% Columns the counts inform, fixed from the nominal kernel before the fit
+[hit, at] = ismember(common, support.dm_nm);
+supported = false(nc, 1);
+supported(hit) = support.supported(at(hit));
+use = usable & supported;
+if nnz(use) < 2
+    error('sootMosaic:main_inv_tandem:Ridge', ...
+        'Fewer than two supported ridge columns in sweep %s.', key);
+end
+% Posterior part and the outer-draw covariance of the ridge points
+center = mean(centers, 2);
+posterior = (mean(within, 3)+mean(within, 3)')/2;
+outer = zeros(nc);
+if count > 1, outer = cov(centers'); end
+% Calibration factor once, its relative uncertainty by delta propagation
+[k, u_rel, in_range, flagged] = INV.CALIB_K(common*1e-9, cfg);
+log_rho = center-log10(k(:));
+k_loading = -u_rel(:)/log(10);
+total = posterior+outer+k_loading*k_loading';
+total = (total+total')/2;
+fit = INV.POWER_FIT(common(use), 10.^log_rho(use), total(use, use), cfg);
+% Parts of the parameter covariance through the operator of the fit
+g = fit.operator;
+fit.posterior_covariance = g*posterior(use, use)*g';
+fit.draw_covariance = g*(posterior(use, use)+outer(use, use))*g';
+fit.k_loading = g*k_loading(use);
+% Parameters of every outer draw through the same operator
+fit.theta_draws = g*(centers(use, :)-log10(k(use)))+[0; 3];
+out = struct('dm_nm', common, 'column_index', place(:), ...
+    'log10_rho', log_rho, 'log10_rho_raw', center, ...
+    'centers', centers, 'posterior_covariance', posterior, ...
+    'outer_covariance', outer, 'total_covariance', total, ...
+    'k_loading', k_loading, 'use', use, 'supported', supported, ...
+    'edge_ok', edge_ok, 'linear_ok', linear_ok, ...
+    'window_mass_ratio', mass_ratio, 'k_dm', k(:), ...
+    'k_u_rel', u_rel(:), ...
+    'k_in_range', in_range(:), 'k_flagged_share', flagged, 'fit', fit);
+end
+
+function c = relative_change(half, full)
+% Relative change of the half-sample SDs against the full-sample SDs
+c = abs(half(:)-full(:))./full(:);
+c(full(:) == 0 & half(:) == 0) = 0;
+end

@@ -56,7 +56,7 @@ describes the grouped density file used by the validation example.
    ```
 
 The [full setup guide](docs/getting_started.md) covers dependencies, data,
-the remaining stages, and all 48 quality-assurance (QA) checks. Main scripts clear workspace
+the remaining stages, and all 49 quality-assurance (QA) checks. Main scripts clear workspace
 variables and figures. Save them before running.
 
 ## The stages
@@ -165,6 +165,7 @@ control condition mappings, fits, reference relations, and exports.
 - Forward models of the classifiers, particle charging, tube losses and counter efficiency turn each scan into a matrix problem.
 - Regularized solvers recover the size distribution of each scan. Separate functions give its posterior covariance and fit lognormal peaks.
 - Density calibration, mass integration and group averaging give effective density and mass concentration with intervals.
+- `INV.main_inv_tandem` reads the sweeps of a campaign table and re-processes each through a 2D inversion into effective density against mobility diameter, pooled per condition. Per-setpoint 1D checks run beside it on request.
 - A validation suite scores interval coverage on synthetic scans, and a release gate ties its result to the code and configuration it ran on.
 
 The [inversion guide](docs/inversion.md) covers configuration, call order,

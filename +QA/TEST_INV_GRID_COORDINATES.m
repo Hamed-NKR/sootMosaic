@@ -321,6 +321,8 @@ data.instruments = struct('impactor_nozzle_cm', 0.071, 'impactor_flow_lpm', 0.3)
 data.penetration.tubes = {struct('id', 'synthetic zero external path', ...
     'length_m', 0, 'bore_mm', 4, 'flow_lpm', 0.3)};
 cfg = UTILS.LOAD_MAIN_INV_CONFIG(file, data);
+% The cases are written for a 2D grid of 12 cells per decade
+cfg.grid.grid2d_points_per_decade = 12;
 cfg.cpc.unity_bound_citation = 'Synthetic bound for QA only';
 cfg.cpc.unity_bound_max_deficit = 0.02;
 cfg.si.cpc.unity_bound_max_deficit = 0.02;

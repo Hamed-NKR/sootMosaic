@@ -1,0 +1,921 @@
+function [sweeps, info] = campaign_steps(config_path, cfg, model)
+% "campaign_steps" reads a campaign table into resolved tandem sweeps.
+% ----------------------------------------------------------------------- %
+%
+% Inputs:
+%     config_path: Procedure configuration file, resolved once more for...
+%         ...every scan with the values of its record and its table row
+%     cfg: Procedure configuration with campaigns.table, the manifest,...
+%         ...ledger and schema of inputs.campaign_manifest,...
+%         ...inputs.campaign_ledger and inputs.campaign_schema,...
+%         ...inputs.databases and inputs.exports_dir
+%     model: Variance model with gamma2_cm6_inv (cm^-6), tau_within2_ratio2...
+%         ...and tau_between2_ratio2 (-), which enter the SD of the sweep trend
+% Outputs:
+%     sweeps: Structure array in the sweep contract of main_inv_tandem,...
+%         ...with key, condition_id, campaign_id, day, use, trend_per_s,...
+%         ...trend_sd_per_s (1/s, NaN without a bracket on both sides),...
+%         ...trend_brackets and scans. trend_brackets holds keys, the scan...
+%         ...keys of the bracket scans of the trend, loading, the derivative...
+%         ...of the trend on the log total of each (1/s), and variance, the...
+%         ...variance of each log total as the fit weights it, all 1-by-k and...
+%         ...empty without a trend. A scan also carries exclusion, the reason...
+%         ...it left the...
+%         ...analysis set, flags, the stand-ins and sources of its state,...
+%         ...and dilution, the table ratio, the software dilution and their...
+%         ...product, the total dilution passed to its observation
+%     info: File names and SHA-256 digests of the table, manifest, ledger,...
+%         ...schema, databases and exports, the row count, one entry per...
+%         ...sweep and one entry per table row, bracket rows included, with...
+%         ...its disposition, route, reason, selected state, flags and the...
+%         ...reasons of its campaign values, without any path
+% ----------------------------------------------------------------------- %
+% Method: Sweeps are assembled from the recorded identities of the table...
+%     ...(sweep key, block, step order, disposition), never from the...
+%     ...setpoint sequence. Exposure is the live time of each bin, SMPS...
+%     ...3789 counter manual (p. 5-2). The sweep trend is the weighted...
+%     ...least-squares slope on time of the log total of the bracketing...
+%     ...scans, the bin rates of a scan summed on weights common to the...
+%     ...scans of the sweep. The bracket scans must have equal settings and...
+%     ...a bounded spread of gas state. Each total carries the bin variance...
+%     ...of Sipkens et al. (2023, Eqs. 5 and 6) propagated over its bins plus...
+%     ...log(1+t) of the scan multiplier. Rules and stand-ins are described...
+%     ...in config/main_inv/DEFAULTS.md, section 18.
+
+files = input_files(cfg);
+manifest = read_manifest(files);
+every = read_table(files.table.path);
+if numel(every) ~= manifest.row_count
+    fail('Manifest', 'The campaign table and its manifest differ in row count.');
+end
+bracket = strcmp({every.disposition}, 'bracket');
+brackets = every(bracket);
+rows = every(~bracket);
+if isempty(rows), fail('CampaignTable', 'The campaign table names no sweep scan.'); end
+check_identities(rows, every);
+% Disposition and route of every row before any record is read
+n = numel(rows);
+plan = struct('disposition', cell(n, 1), 'route', '', 'reason', '');
+for k = 1:n
+    plan(k) = row_plan(rows(k), cfg);
+end
+keys = unique({rows.tandem_run_key}, 'stable');
+named = cell(size(keys));
+for s = 1:numel(keys)
+    named{s} = bracket_keys(rows(find(strcmp({rows.tandem_run_key}, ...
+        keys{s}), 1)), brackets);
+end
+% Records of every database named by the table
+[records, databases] = read_databases(rows, brackets, plan, cfg);
+check_chronology(rows, plan, records);
+totals = bracket_totals(brackets, records, config_path, cfg, model);
+exports = struct('name', {}, 'sha256', {});
+sweeps = [];
+summary = [];
+saved = cell(n, 1);
+for s = 1:numel(keys)
+    ids = find(strcmp({rows.tandem_run_key}, keys{s}));
+    [~, order] = sort(cellfun(@(x) integer(x, 'step_order'), {rows(ids).step_order}));
+    ids = ids(order);
+    scans = [];
+    stamps = NaT(1, numel(ids), 'TimeZone', 'UTC');
+    for j = 1:numel(ids)
+        [one, stamps(j), used] = resolve_scan(rows(ids(j)), plan(ids(j)), ...
+            records, config_path, cfg);
+        exports = [exports, used]; %#ok<AGROW>
+        scans = [scans, one]; %#ok<AGROW>
+        [state, reasons] = saved_state(one.config, one.dilution);
+        saved{ids(j)} = row_entry(rows(ids(j)), plan(ids(j)), state, ...
+            one.flags, reasons);
+    end
+    % Scan times from the first analysis scan of the sweep (s)
+    timed = ~isnat(stamps);
+    trend = NaN;
+    trend_sd = NaN;
+    sides = [0, 0];
+    loads = struct('keys', {{}}, 'loading', [], 'variance', []);
+    if any(timed)
+        first = min(stamps(timed));
+        scans = scan_times(scans, stamps, first);
+        [trend, trend_sd, sides, loads] = sweep_trend(keys{s}, named{s}, ...
+            totals, first, max(stamps(timed)), model);
+    end
+    head = rows(ids(1));
+    sweep = struct('key', keys{s}, 'condition_id', head.condition_id, ...
+        'campaign_id', head.campaign_id, 'day', head.day, 'use', head.run_use, ...
+        'trend_per_s', trend, 'trend_sd_per_s', trend_sd, ...
+        'trend_brackets', loads, 'scans', scans);
+    sweeps = [sweeps, sweep]; %#ok<AGROW>
+    routes = {plan(ids).route};
+    one = struct('key', keys{s}, 'condition_id', head.condition_id, ...
+        'campaign_id', head.campaign_id, 'day', head.day, 'use', head.run_use, ...
+        'steps', numel(unique({rows(ids).block_key})), ...
+        'route_a_scans', nnz(strcmp(routes, 'A')), ...
+        'fallback_scans', nnz(strcmp(routes, 'B')), ...
+        'excluded_scans', nnz(strcmp({plan(ids).disposition}, 'excluded')), ...
+        'brackets_before', sides(1), 'brackets_after', sides(2), ...
+        'trend_per_s', trend, 'trend_sd_per_s', trend_sd);
+    summary = [summary, one]; %#ok<AGROW>
+end
+% One saved entry for every row in the order of the table, bracket rows...
+    % ...included
+entries = cell(numel(every), 1);
+entries(~bracket) = saved;
+at = find(bracket);
+for k = 1:numel(brackets)
+    entries{at(k)} = row_entry(brackets(k), struct('disposition', 'bracket', ...
+        'route', 'A', 'reason', ''), totals(k).state, totals(k).flags, ...
+        totals(k).reasons);
+end
+listing = [entries{:}];
+info = struct('table', public(files.table), 'manifest', public(files.manifest), ...
+    'ledger', public(files.ledger), 'schema', public(files.schema), ...
+    'databases', databases, 'exports', exports, 'row_count', manifest.row_count, ...
+    'sweeps', summary, 'scans', listing);
+end
+
+% ---------------------------------------------------------------------- %
+% Files and the manifest
+
+function files = input_files(cfg)
+% Table, manifest, ledger and schema of the campaign with their digests
+keys = {'table', 'campaigns', 'table'; ...
+    'manifest', 'inputs', 'campaign_manifest'; ...
+    'ledger', 'inputs', 'campaign_ledger'; ...
+    'schema', 'inputs', 'campaign_schema'};
+files = struct();
+for k = 1:size(keys, 1)
+    path = '';
+    if isfield(cfg.(keys{k, 2}), keys{k, 3})
+        path = char(cfg.(keys{k, 2}).(keys{k, 3}));
+    end
+    if isempty(path) || ~isfile(path)
+        fail('CampaignInput', ['Set ' keys{k, 2} '.' keys{k, 3} ...
+            ' to an existing file.']);
+    end
+    files.(keys{k, 1}) = struct('path', path, 'name', file_name(path), ...
+        'sha256', UTILS.FILE_SHA256(path));
+end
+end
+
+function manifest = read_manifest(files)
+% Manifest of the campaign table, checked against the bytes of the table,...
+    % ...the ledger and the schema. A changed cell, another table and a...
+    % ...ledger or schema changed after the table was built all stop here
+try
+    manifest = jsondecode(fileread(files.manifest.path));
+catch
+    fail('Manifest', 'The manifest is not a readable JSON file.');
+end
+needed = {'table', 'row_count', 'output_sha256', 'ledger_sha256', 'schema_sha256'};
+if ~isstruct(manifest) || ~isscalar(manifest) || ...
+        any(~isfield(manifest, needed)) || ~isstruct(manifest.output_sha256)
+    fail('Manifest', ['The manifest needs table, row_count, output_sha256, ' ...
+        'ledger_sha256 and schema_sha256.']);
+end
+digest = struct2cell(manifest.output_sha256);
+if ~strcmp(manifest.table, files.table.name) || numel(digest) ~= 1 || ...
+        ~strcmpi(digest{1}, files.table.sha256)
+    fail('Manifest', 'The campaign table is not the table of its manifest.');
+end
+if ~strcmpi(manifest.ledger_sha256, files.ledger.sha256)
+    fail('Manifest', 'The ledger differs from the one the table was built from.');
+end
+if ~strcmpi(manifest.schema_sha256, files.schema.sha256)
+    fail('Manifest', 'The schema differs from the one the table was built from.');
+end
+end
+
+function rows = read_table(file)
+% Rows of the campaign table as text fields under the column names
+lines = regexp(fileread(file), '\r\n|\n|\r', 'split');
+lines = lines(~cellfun(@(x) isempty(strtrim(x)), lines));
+if numel(lines) < 2, fail('CampaignTable', 'The campaign table has no row.'); end
+names = csv_row(lines{1});
+needed = {'tandem_run_key', 'disposition', 'step_order', 'run_use', ...
+    'condition_id', 'campaign_id', 'day', 'block_key', 'aac_setpoint_nm', ...
+    'aac_sheath_flow_lpm', 'aac_aerosol_flow_lpm', 'scan_key', ...
+    'scan_number', 'accepted_for_density', 'link_result', 'db_file_sha256', ...
+    'db_record_id', 'raw_arrays_complete', 'route_a_eligible', ...
+    'export_file', 'export_sha256', 'export_mcc_on', 'counting_flow_lpm', ...
+    'dilution_factor_ratio', 'cpc_detector_mode', 'bracketing_scan_keys'};
+absent = needed(~ismember(needed, names));
+if ~isempty(absent)
+    fail('CampaignTable', ['The campaign table lacks the column ' absent{1} '.']);
+end
+if numel(unique(names)) ~= numel(names) || ...
+        any(~cellfun(@isvarname, names))
+    fail('CampaignTable', 'Column names must be distinct identifiers.');
+end
+values = cell(numel(lines)-1, numel(names));
+for k = 2:numel(lines)
+    row = csv_row(lines{k});
+    if numel(row) ~= numel(names)
+        fail('CampaignTable', sprintf('Row %d has %d fields, %d expected.', ...
+            k-1, numel(row), numel(names)));
+    end
+    values(k-1, :) = row;
+end
+rows = cell2struct(values, names, 2)';
+end
+
+function row = csv_row(line)
+% Fields of one delimited line, quoted fields with doubled quotes inside
+row = {};
+field = '';
+quoted = false;
+k = 1;
+while k <= numel(line)
+    ch = line(k);
+    if quoted
+        if ch == '"' && k < numel(line) && line(k+1) == '"'
+            field(end+1) = '"'; %#ok<AGROW>
+            k = k+1;
+        elseif ch == '"'
+            quoted = false;
+        else
+            field(end+1) = ch; %#ok<AGROW>
+        end
+    elseif ch == '"'
+        quoted = true;
+    elseif ch == ','
+        row{end+1} = field; %#ok<AGROW>
+        field = '';
+    else
+        field(end+1) = ch; %#ok<AGROW>
+    end
+    k = k+1;
+end
+row{end+1} = field;
+end
+
+% ---------------------------------------------------------------------- %
+% Identities, dispositions and routes
+
+function check_identities(rows, every)
+% Recorded identities of the sweeps. A scan key twice in the table,...
+    % ...bracket rows included, a block named by two sweeps and a sweep...
+    % ...with two conditions, campaigns, days or uses are conflicts that...
+    % ...stop the run
+[keys, ~, member] = unique({every.scan_key});
+if numel(keys) ~= numel(every)
+    twice = keys{find(accumarray(member(:), 1) > 1, 1)};
+    fail('Membership', ['The scan ' twice ' is assigned twice.']);
+end
+blocks = unique({rows.block_key});
+for b = 1:numel(blocks)
+    mine = rows(strcmp({rows.block_key}, blocks{b}));
+    if numel(unique({mine.tandem_run_key})) > 1
+        fail('Membership', ['The block ' blocks{b} ' is assigned to two sweeps.']);
+    end
+    if numel(unique({mine.step_order})) > 1 || ...
+            numel(unique({mine.aac_setpoint_nm})) > 1
+        fail('Membership', ['The block ' blocks{b} ...
+            ' has two step orders or setpoints.']);
+    end
+end
+sweeps = unique({rows.tandem_run_key});
+for s = 1:numel(sweeps)
+    mine = rows(strcmp({rows.tandem_run_key}, sweeps{s}));
+    for name = {'condition_id', 'campaign_id', 'day', 'run_use'}
+        if numel(unique({mine.(name{1})})) > 1 || isempty(mine(1).(name{1}))
+            fail('Membership', ['The sweep ' sweeps{s} ' needs one ' ...
+                name{1} '.']);
+        end
+    end
+    if numel(unique({mine.bracketing_scan_keys})) > 1
+        fail('Membership', ['The rows of the sweep ' sweeps{s} ...
+            ' name different bracketing scans.']);
+    end
+    [~, first] = unique({mine.block_key});
+    orders = {mine(first).step_order};
+    if numel(unique(orders)) ~= numel(orders)
+        fail('Membership', ['Two blocks of the sweep ' sweeps{s} ...
+            ' share one step order.']);
+    end
+end
+end
+
+function p = row_plan(row, cfg)
+% Disposition and route of one table row. A scan accepted in the run log...
+    % ...needs a sweep and a known disposition. A scan that was not...
+    % ...accepted leaves the analysis set. Route A takes a linked complete...
+    % ...record, route B the MCC-off export of a scan without one, and a...
+    % ...scan with neither leaves the analysis set with its reason
+analysis = {'member', 'member_workbook_only', 'revisit'};
+accepted = flag(row.accepted_for_density, 'accepted_for_density');
+known = ismember(row.disposition, [analysis, {'excluded'}]);
+p = struct('disposition', row.disposition, 'route', '', 'reason', '');
+if accepted && (~known || isempty(row.tandem_run_key))
+    fail('Disposition', ['The accepted scan ' row.scan_key ...
+        ' has no sweep or no known disposition.']);
+end
+if ~accepted
+    p.disposition = 'excluded';
+    p.reason = 'not accepted in the run log';
+    return
+end
+if strcmp(row.disposition, 'excluded')
+    p.reason = 'excluded in the campaign table';
+    return
+end
+complete = strcmp(row.link_result, 'linked') && ~isempty(row.db_record_id) && ...
+    flag(row.route_a_eligible, 'route_a_eligible') && ...
+    flag(row.raw_arrays_complete, 'raw_arrays_complete');
+if ~any(strcmp(row.link_result, {'linked', 'no_record'}))
+    fail('CampaignTable', ['The scan ' row.scan_key ' has no link result.']);
+end
+if complete
+    p.route = 'A';
+elseif ~isempty(row.export_file) && ~flag(row.export_mcc_on, 'export_mcc_on')
+    if ~isfield(cfg.inputs, 'exports_dir') || isempty(cfg.inputs.exports_dir)
+        fail('CampaignInput', ['Set inputs.exports_dir, the scan ' ...
+            row.scan_key ' has no complete record and needs its export.']);
+    end
+    p.route = 'B';
+    p.reason = 'F3: no complete raw record, MCC-off export as fallback';
+else
+    p.disposition = 'excluded';
+    p.reason = 'X6: no complete raw record and no MCC-off export';
+end
+end
+
+% ---------------------------------------------------------------------- %
+% Database records
+
+function [records, databases] = read_databases(rows, brackets, plan, cfg)
+% Complete records of every database the table names, keyed by database...
+    % ...digest and record id. Each listed database is matched by its...
+    % ...SHA-256 before it is read. A record the table calls complete must...
+    % ...be complete in the database, and a record it calls incomplete...
+    % ...must not be
+if ~strcmp(cfg.inputs.database_reader, 'sqlite')
+    fail('Database', ['A campaign run reads database files, which are ' ...
+        'matched by their digest. Set inputs.database_reader to sqlite.']);
+end
+listed = {};
+if isfield(cfg.inputs, 'databases') && ~isempty(cfg.inputs.databases)
+    listed = cellstr(cfg.inputs.databases);
+end
+digests = cell(size(listed));
+for k = 1:numel(listed)
+    if ~isfile(listed{k})
+        fail('Database', ['The database ' file_name(listed{k}) ' does not exist.']);
+    end
+    digests{k} = UTILS.FILE_SHA256(listed{k});
+end
+% Wanted records, the route A scans, the bracketing scans and the linked...
+    % ...records the table calls incomplete
+linked = strcmp({rows.link_result}, 'linked') & ...
+    ~cellfun(@isempty, {rows.db_record_id});
+claimed = false(size(rows));
+for k = find(linked)
+    claimed(k) = flag(rows(k).raw_arrays_complete, 'raw_arrays_complete');
+end
+wanted = [rows(strcmp({plan.route}, 'A')), rows(linked & ~claimed), brackets(:)'];
+complete = [true(1, nnz(strcmp({plan.route}, 'A'))), ...
+    false(1, nnz(linked & ~claimed)), true(1, numel(brackets))];
+records = containers.Map('KeyType', 'char', 'ValueType', 'any');
+databases = struct('name', {}, 'sha256', {});
+names = unique(lower({wanted.db_file_sha256}), 'stable');
+for d = 1:numel(names)
+    hit = find(strcmpi(digests, names{d}), 1);
+    if isempty(hit)
+        fail('Database', ['No database of inputs.databases has the digest ' ...
+            'the campaign table names.']);
+    end
+    mine = strcmpi({wanted.db_file_sha256}, names{d});
+    ids = cellfun(@(x) integer(x, 'db_record_id'), {wanted(mine).db_record_id});
+    reader = cfg;
+    reader.inputs.record_ids = unique(ids);
+    result = INV.READ_SMPS_DB(listed{hit}, reader);
+    found = cellfun(@(x) x.record_id, result.scans);
+    state = complete(mine);
+    scans = wanted(mine);
+    for k = 1:numel(ids)
+        at = find(found == ids(k), 1);
+        if state(k) && isempty(at)
+            fail('Record', sprintf(['The record %d of the scan %s is not a ' ...
+                'complete valid record in its database.'], ids(k), ...
+                scans(k).scan_key));
+        elseif ~state(k) && ~isempty(at)
+            fail('Record', sprintf(['The record %d of the scan %s is ' ...
+                'complete in its database, the table calls it incomplete.'], ...
+                ids(k), scans(k).scan_key));
+        elseif state(k)
+            records(record_key(names{d}, ids(k))) = result.scans{at};
+        end
+    end
+    databases(end+1) = struct('name', file_name(listed{hit}), ...
+        'sha256', digests{hit}); %#ok<AGROW>
+end
+end
+
+function key = record_key(digest, id)
+% Key of one record, the database digest and the record id
+key = sprintf('%s:%d', lower(digest), id);
+end
+
+function check_chronology(rows, plan, records)
+% Time span of every sweep, first to last record of its route A scans....
+    % ...Two sweeps of one day and condition that overlap in time stop the...
+    % ...run, since their identities then contradict the record times
+keys = unique({rows.tandem_run_key}, 'stable');
+span = NaT(numel(keys), 2, 'TimeZone', 'UTC');
+heads = cell(numel(keys), 1);
+for s = 1:numel(keys)
+    mine = find(strcmp({rows.tandem_run_key}, keys{s}));
+    heads{s} = rows(mine(1));
+    mine = mine(strcmp({plan(mine).route}, 'A'));
+    stamps = NaT(1, numel(mine), 'TimeZone', 'UTC');
+    for j = 1:numel(mine)
+        stamps(j) = records(record_key(rows(mine(j)).db_file_sha256, ...
+            integer(rows(mine(j)).db_record_id, 'db_record_id'))).timestamp;
+    end
+    if ~isempty(stamps), span(s, :) = [min(stamps), max(stamps)]; end
+end
+for a = 1:numel(keys)
+    for b = a+1:numel(keys)
+        same = strcmp(heads{a}.day, heads{b}.day) && ...
+            strcmp(heads{a}.condition_id, heads{b}.condition_id);
+        if same && ~any(isnat(span([a, b], 1))) && ...
+                span(a, 1) <= span(b, 2) && span(b, 1) <= span(a, 2)
+            fail('Chronology', ['The sweeps ' keys{a} ' and ' keys{b} ...
+                ' of one day and condition overlap in time.']);
+        end
+    end
+end
+end
+
+% ---------------------------------------------------------------------- %
+% Scans
+
+function [scan, stamp, used] = resolve_scan(row, p, records, config_path, cfg)
+% One scan of a sweep with its observation and its resolved configuration
+scan = struct('scan_key', row.scan_key, 'step_key', row.block_key, ...
+    'step_order', integer(row.step_order, 'step_order'), 'setpoint_nm', NaN, ...
+    'disposition', p.disposition, 'time_s', NaN, 'detector_mode', '', ...
+    'route', p.route, 'observation', [], 'config', [], 'export', [], ...
+    'reduction_model', [], 'exclusion', p.reason, 'flags', {{}}, ...
+    'dilution', struct('table_ratio', NaN, 'software', NaN, 'total', NaN));
+stamp = NaT('TimeZone', 'UTC');
+used = struct('name', {}, 'sha256', {});
+if isempty(p.route), return; end
+scan.setpoint_nm = number(row.aac_setpoint_nm, 'aac_setpoint_nm');
+if strcmp(p.route, 'A')
+    record = records(record_key(row.db_file_sha256, ...
+        integer(row.db_record_id, 'db_record_id')));
+    [scan.observation, scan.config, scan.flags, scan.dilution] = ...
+        record_observation(record, row, config_path, cfg);
+    stamp = record.timestamp;
+else
+    % Fallback scan, the MCC-off export checked against its digest
+    file = fullfile(char(cfg.inputs.exports_dir), row.export_file);
+    if ~isfile(file)
+        fail('Export', ['The export of the scan ' row.scan_key ' does not exist.']);
+    end
+    digest = UTILS.FILE_SHA256(file);
+    if ~strcmpi(digest, row.export_sha256)
+        fail('Export', ['The export of the scan ' row.scan_key ...
+            ' differs from its digest in the campaign table.']);
+    end
+    result = INV.READ_SMPS(file);
+    at = 1;
+    if numel(result.scans) > 1
+        at = find(cellfun(@(x) x.scan_index, result.scans) == ...
+            integer(row.scan_number, 'scan_number'), 1);
+        if isempty(at)
+            fail('Export', ['The export of the scan ' row.scan_key ...
+                ' does not hold its scan number.']);
+        end
+    end
+    one = result.scans{at};
+    scan.dilution = dilution_factors(row, one.data);
+    [data, scan.flags] = state_stand_ins(one.data);
+    [campaign, sources] = campaign_values(row, cfg);
+    scan.config = UTILS.LOAD_MAIN_INV_CONFIG(config_path, data, campaign);
+    scan.flags = [scan.flags, sources];
+    one.campaign_dilution_factor = scan.dilution.total;
+    scan.export = INV.OBSERVATION(one, scan.config);
+    if scan.export.mcc_on
+        fail('Export', ['The export of the scan ' row.scan_key ...
+            ' has the multiple charge correction on.']);
+    end
+    used = struct('name', file_name(file), 'sha256', digest);
+end
+if isfield(scan.config.scan, 'cpc_detector_mode') && ...
+        ~isempty(scan.config.scan.cpc_detector_mode)
+    scan.detector_mode = char(scan.config.scan.cpc_detector_mode);
+end
+end
+
+function scans = scan_times(scans, stamps, first)
+% Time of every scan with a record from the first one of its sweep (s)
+timed = ~isnat(stamps);
+elapsed = num2cell(seconds(stamps(timed)-first));
+[scans(timed).time_s] = elapsed{:};
+end
+
+function [obs, c, flags, d] = record_observation(record, row, config_path, cfg)
+% Route A observation of one complete record with live-time exposure and...
+    % ...the configuration resolved from its record and its table row. The...
+    % ...counts stay in the observation and the time stamp in the sweep, so...
+    % ...scans with equal settings resolve to equal configurations
+d = dilution_factors(row, record.data);
+data = record.data;
+data.scan = rmfield(data.scan, intersect(fieldnames(data.scan), ...
+    {'counts', 'timestamp'}));
+% Nozzle of the impactor from the device record, written as in the exports
+token = regexp(record.device.impactorModel, ...
+    '^\s*([0-9]+(?:\.[0-9]+)?)\s+cm(?:\s+cm)?\s*$', 'tokens', 'once');
+flags = {};
+if ~isempty(token)
+    data.instruments.impactor_nozzle_cm = str2double(token{1});
+    flags = {'impactor_nozzle_cm from the impactor model of the device record'};
+end
+[data, stand_ins] = state_stand_ins(data);
+flags = [flags, stand_ins];
+% The record flags its soft x-ray neutralizer, which stands for its state
+if ~isfield(data.scan, 'neutralizer_on')
+    data.scan.neutralizer_on = record.neutralizer_xray;
+    flags{end+1} = 'neutralizer_on from the x-ray flag of the record';
+end
+[campaign, sources] = campaign_values(row, cfg);
+c = UTILS.LOAD_MAIN_INV_CONFIG(config_path, data, campaign);
+flags = [flags, sources];
+if ~strcmp(c.mode, 'tandem')
+    fail('Mode', 'A campaign run needs the mode tandem.');
+end
+record.campaign_dilution_factor = d.total;
+obs = INV.OBSERVATION(record, c);
+if obs.provisional
+    fail('DeadTimeUnit', ['Set observation.dead_time_unit, a campaign run ' ...
+        'needs the live time of every bin.']);
+end
+end
+
+function [data, flags] = state_stand_ins(data)
+% Values the instrument record does not hold, taken from the same record....
+    % ...The AAC-side gas state takes the DMA sheath state of the scan, the...
+    % ...excess flow of the recirculating sheath loop equals the sheath...
+    % ...flow, and the impactor on the classifier inlet carries the DMA...
+    % ...aerosol flow
+flags = {};
+s = data.scan;
+pairs = {'aac_temperature_deg_c', 'dma_temperature_deg_c'; ...
+    'aac_pressure_kpa', 'dma_pressure_kpa'; ...
+    'dma_excess_flow_lpm', 'dma_sheath_flow_lpm'};
+for k = 1:size(pairs, 1)
+    if ~isfield(s, pairs{k, 1}) && isfield(s, pairs{k, 2})
+        s.(pairs{k, 1}) = s.(pairs{k, 2});
+        flags{end+1} = [pairs{k, 1} ' from ' pairs{k, 2}]; %#ok<AGROW>
+    end
+end
+data.scan = s;
+if (~isfield(data, 'instruments') || ...
+        ~isfield(data.instruments, 'impactor_flow_lpm')) && ...
+        isfield(s, 'dma_aerosol_flow_lpm')
+    data.instruments.impactor_flow_lpm = s.dma_aerosol_flow_lpm;
+    flags{end+1} = 'impactor_flow_lpm from dma_aerosol_flow_lpm';
+end
+end
+
+function [campaign, flags] = campaign_values(row, cfg)
+% Campaign values of one table row at their dictionary paths, each with...
+    % ...the row and the ledger ids it came from as its reason. The dilution...
+    % ...goes to the observation, which applies it once. The sample tubes of...
+    % ...the campaign configuration are a record of the campaign, are passed...
+    % ...as one and are flagged on the scan
+map = {'aac_setpoint_nm', 'aac_setpoint_nm', true; ...
+    'aac_sheath_flow_lpm', 'aac_sheath_flow_lpm', true; ...
+    'aac_aerosol_flow_lpm', 'aac_sample_flow_lpm', true; ...
+    'dma_sheath_flow_lpm', 'dma_sheath_flow_lpm', true; ...
+    'dma_aerosol_flow_lpm', 'dma_aerosol_flow_lpm', true; ...
+    'counting_flow_lpm', 'counting_flow_lpm', true; ...
+    'cpc_detector_mode', 'cpc_detector_mode', false};
+values = struct('scan', struct());
+reasons = struct('scan', struct());
+for k = 1:size(map, 1)
+    column = map{k, 1};
+    if ~isfield(row, column) || isempty(row.(column)), continue; end
+    value = row.(column);
+    if map{k, 3}, value = number(value, column); end
+    reason = ['Campaign table, scan ' row.scan_key];
+    ids = [column '_ledger_ids'];
+    if isfield(row, ids) && ~isempty(row.(ids))
+        reason = [reason ', ledger ids ' row.(ids)]; %#ok<AGROW>
+    end
+    values.scan.(map{k, 2}) = value;
+    reasons.scan.(map{k, 2}) = reason;
+end
+flags = {};
+if isfield(cfg, 'penetration') && isfield(cfg.penetration, 'tubes') && ...
+        ~isempty(cfg.penetration.tubes)
+    values.penetration.tubes = cfg.penetration.tubes;
+    reasons.penetration.tubes = 'Sample tubes of the campaign configuration';
+    flags = {'penetration.tubes from the campaign configuration'};
+end
+campaign = struct('values', values, 'reasons', reasons);
+end
+
+function d = dilution_factors(row, data)
+% Dilution of one scan. The table ratio is the total dilution over the...
+    % ...software dilution of the scan, so the total that the observation...
+    % ...applies is the ratio times the software dilution of the record or...
+    % ...the export
+ratio = number(row.dilution_factor_ratio, 'dilution_factor_ratio');
+if ~isfield(data.scan, 'software_dilution_factor')
+    fail('Dilution', ['The record or export of the scan ' row.scan_key ...
+        ' holds no software dilution.']);
+end
+software = data.scan.software_dilution_factor;
+if ratio <= 0 || ~isnumeric(software) || ~isscalar(software) || ...
+        ~isfinite(software) || software <= 0
+    fail('Dilution', ['The scan ' row.scan_key ' needs a positive ' ...
+        'dilution ratio and a positive software dilution.']);
+end
+d = struct('table_ratio', ratio, 'software', software, 'total', ratio*software);
+end
+
+function [state, reasons] = saved_state(c, d)
+% Selected state of one resolved scan and the paths and reasons of the...
+    % ...campaign values its configuration took. A row without a resolved...
+    % ...scan keeps NaN values and no reason
+paths = {'scan', 'aac_temperature_deg_c'; 'scan', 'aac_pressure_kpa'; ...
+    'scan', 'dma_excess_flow_lpm'; 'instruments', 'impactor_flow_lpm'; ...
+    'instruments', 'impactor_nozzle_cm'; 'scan', 'neutralizer_on'};
+state = struct();
+for k = 1:size(paths, 1)
+    value = NaN;
+    if ~isempty(c) && isfield(c.(paths{k, 1}), paths{k, 2}) && ...
+            ~isempty(c.(paths{k, 1}).(paths{k, 2}))
+        value = c.(paths{k, 1}).(paths{k, 2});
+    end
+    state.(paths{k, 2}) = value;
+end
+state.dilution_table_ratio = d.table_ratio;
+state.software_dilution_factor = d.software;
+state.total_dilution_factor = d.total;
+reasons = struct('path', {}, 'reason', {});
+if ~isempty(c)
+    r = c.reading(strcmp({c.reading.source}, 'campaign'));
+    reasons = struct('path', {r.path}, 'reason', {r.reason});
+end
+end
+
+function entry = row_entry(row, p, state, flags, reasons)
+% Saved entry of one table row, its identities, disposition, route and...
+    % ...reason with the selected state of its scan, the flags of its...
+    % ...stand-ins and sources and the reasons of its campaign values
+entry = struct('scan_key', row.scan_key, 'tandem_run_key', ...
+    row.tandem_run_key, 'step_key', row.block_key, 'step_order', ...
+    row.step_order, 'table_disposition', row.disposition, ...
+    'disposition', p.disposition, 'route', p.route, 'reason', p.reason, ...
+    'state', state, 'flags', {flags}, 'campaign_reasons', {reasons});
+end
+
+% ---------------------------------------------------------------------- %
+% Sweep trend
+
+function keys = bracket_keys(row, brackets)
+% Bracketing scans a sweep names, each one a bracket row of the table
+keys = {};
+if isempty(row.bracketing_scan_keys), return; end
+try
+    keys = jsondecode(row.bracketing_scan_keys);
+catch
+    fail('Brackets', ['The bracketing scans of the sweep ' ...
+        row.tandem_run_key ' are not a JSON list.']);
+end
+if isempty(keys), keys = {}; end
+keys = cellstr(keys);
+if numel(unique(keys)) ~= numel(keys)
+    fail('Brackets', ['The sweep ' row.tandem_run_key ...
+        ' names one bracketing scan twice.']);
+end
+absent = keys(~ismember(keys, {brackets.scan_key}));
+if ~isempty(absent)
+    fail('Brackets', ['The bracketing scan ' absent{1} ...
+        ' has no bracket row in the campaign table.']);
+end
+end
+
+function totals = bracket_totals(brackets, records, config_path, cfg, model)
+% Time, total with its variance, settings, gas state and saved state of...
+    % ...every bracket scan, an SMPS-only scan with a complete record. The...
+    % ...total is the sum of the bin rates c/V, V the live-time volume of a...
+    % ...bin, on weights fixed by the settings alone, the nominal bin...
+    % ...volumes without dead time normalized to one. For an unchanged size...
+    % ...distribution and response it follows the source amplitude, whatever...
+    % ...the dead times of the bins are (cm^-3)
+totals = struct('scan_key', {brackets.scan_key}, 'stamp', [], 'total', [], ...
+    'variance', [], 'settings', '', 'gas', [], 'state', [], ...
+    'flags', {{}}, 'reasons', []);
+if isempty(brackets), return; end
+gamma2 = coefficient(model, 'gamma2_cm6_inv');
+tau2 = coefficient(model, 'tau_within2_ratio2');
+for k = 1:numel(brackets)
+    b = brackets(k);
+    record = records(record_key(b.db_file_sha256, ...
+        integer(b.db_record_id, 'db_record_id')));
+    [obs, c, flags, d] = record_observation(record, b, config_path, cfg);
+    counts = obs.values(:);
+    volume = obs.sample_volume_cm3(:);
+    rate = counts./volume;
+    if any(~(volume > 0)) || any(~isfinite(rate))
+        fail('Brackets', ['The bracket scan ' b.scan_key ...
+            ' has a bin without a finite rate.']);
+    end
+    % Weights of the nominal bin volumes, flow times bin time over dilution
+    nominal = repmat(c.scan.counting_flow_lpm*1000/60*obs.bin_time_s/ ...
+        obs.dilution_factor_ratio, size(counts));
+    weights = nominal/sum(nominal);
+    totals(k).stamp = record.timestamp;
+    totals(k).total = sum(weights.*rate);
+    % Variance of the total, the bin variance of scan_variance with the...
+        % ...counts in place of their expectation, the bins independent...
+        % ...(cm^-6)
+    totals(k).variance = sum(weights.^2.*(max(counts, ...
+        c.variance.floor_counts)+gamma2*volume.^2+tau2*counts.^2)./volume.^2);
+    totals(k).settings = settings_key(c, obs, weights);
+    totals(k).gas = gas_state(c);
+    [totals(k).state, totals(k).reasons] = saved_state(c, d);
+    totals(k).flags = flags;
+end
+end
+
+function key = settings_key(c, obs, weights)
+% Digest of the settings of one bracket scan, its resolved configuration...
+    % ...without the reasons of its values and without the logged gas state...
+    % ...and the charging temperature taken from it, with its voltage...
+    % ...history, total dilution and bin weights. Counts and time stamp are...
+    % ...not part of the configuration. The gas state is bounded apart, in...
+    % ...check_gas
+gas = {'dma_temperature_deg_c', 'dma_pressure_kpa', 'aac_temperature_deg_c', ...
+    'aac_pressure_kpa', 'logged_viscosity_pa_s', 'logged_mean_free_path_nm'};
+c.scan = rmfield(c.scan, intersect(fieldnames(c.scan), gas));
+if isfield(c, 'charging')
+    c.charging = rmfield(c.charging, intersect(fieldnames(c.charging), ...
+        {'temperature_deg_c'}));
+end
+if isfield(c, 'si')
+    if isfield(c.si, 'scan')
+        c.si.scan = rmfield(c.si.scan, intersect(fieldnames(c.si.scan), gas));
+    end
+    if isfield(c.si, 'charging')
+        c.si.charging = rmfield(c.si.charging, ...
+            intersect(fieldnames(c.si.charging), {'temperature_deg_c'}));
+    end
+end
+c = rmfield(c, intersect(fieldnames(c), {'reading', 'provenance', 'pending'}));
+key = INV.RELEASE_GATE('hash', {c, obs.voltage_v, obs.dilution_factor_ratio, ...
+    weights});
+end
+
+function gas = gas_state(c)
+% Logged DMA gas state of one scan and its AAC copies, NaN where absent
+names = {'dma_temperature_deg_c', 'dma_pressure_kpa', ...
+    'aac_temperature_deg_c', 'aac_pressure_kpa'};
+gas = struct();
+for k = 1:numel(names)
+    value = NaN;
+    if isfield(c.scan, names{k}) && ~isempty(c.scan.(names{k}))
+        value = c.scan.(names{k});
+    end
+    gas.(names{k}) = value;
+end
+end
+
+function check_gas(key, mine)
+% Gas state of the bracket scans of one sweep. Temperatures within 2 K...
+    % ...and pressures within 1 percent of each other keep the diameter of a...
+    % ...voltage bin within about one percent, see DEFAULTS.md section 18....
+    % ...A wider spread stops the run
+% Largest spread between the bracket scans of one sweep (K and -)
+TEMPERATURE_SPREAD_K = 2;
+PRESSURE_SPREAD_RATIO = 0.01;
+names = fieldnames(mine(1).gas);
+for k = 1:numel(names)
+    values = arrayfun(@(m) m.gas.(names{k}), mine);
+    if all(isnan(values)), continue; end
+    if any(isnan(values))
+        fail('Brackets', ['A bracketing scan of the sweep ' key ...
+            ' has no ' names{k} '.']);
+    end
+    [low, at_low] = min(values);
+    [high, at_high] = max(values);
+    if endsWith(names{k}, 'temperature_deg_c')
+        over = high-low > TEMPERATURE_SPREAD_K;
+        spread = sprintf('%.3g K', high-low);
+    else
+        % A spread on the bound itself is inside, whatever the rounding
+        over = high/low > 1+PRESSURE_SPREAD_RATIO+ ...
+            8*eps(1+PRESSURE_SPREAD_RATIO);
+        spread = sprintf('%.3g percent', 100*(high/low-1));
+    end
+    if over
+        fail('Brackets', sprintf(['The bracketing scans %s and %s of the ' ...
+            'sweep %s differ by %s in %s.'], mine(at_high).scan_key, ...
+            mine(at_low).scan_key, key, spread, names{k}));
+    end
+end
+end
+
+function [trend, sd, sides, used] = sweep_trend(key, named, totals, first, ...
+        last, model)
+% Trend of the log source amplitude over one sweep (1/s) from the totals...
+    % ...of the SMPS-only scans before and after it, their bin rates on...
+    % ...common weights. The bracket scans of a sweep must resolve to equal...
+    % ...settings and a gas state within the bounds of check_gas, and the...
+    % ...trend assumes an unchanged size distribution and response within...
+    % ...those bounds. Without a scan on both sides the trend stays NaN, and...
+    % ...the draw tree then takes the trends of the bracketed sweeps of the...
+    % ...campaign as its prior. used holds the bracket scan keys, the...
+    % ...loading of the trend on the log total of each (1/s) and the variance...
+    % ...of each log total as the fit weights it, so that the trend is...
+    % ...loading*y' and its variance sum(loading.^2.*variance). They stay...
+    % ...empty without a trend
+trend = NaN;
+sd = NaN;
+sides = [0, 0];
+used = struct('keys', {{}}, 'loading', [], 'variance', []);
+if isempty(named), return; end
+[~, at] = ismember(named, {totals.scan_key});
+mine = totals(at);
+if ~all(strcmp({mine.settings}, mine(1).settings))
+    fail('Brackets', ['The bracketing scans of the sweep ' key ...
+        ' differ in their settings.']);
+end
+check_gas(key, mine);
+t = seconds([mine.stamp]-first);
+t = t(:);
+total = [mine.total]';
+sides = [nnz(t < 0), nnz(t > seconds(last-first))];
+if any(sides == 0) || any(total <= 0), return; end
+% Weighted line of the log totals. The variance of a log total is the...
+    % ...variance of the total over its square plus log(1+t) of the scan...
+    % ...multiplier
+y = log(total);
+w = 1./([mine.variance]'./total.^2+ ...
+    log(1+coefficient(model, 'tau_between2_ratio2')));
+t_bar = sum(w.*t)/sum(w);
+y_bar = sum(w.*y)/sum(w);
+sxx = sum(w.*(t-t_bar).^2);
+trend = sum(w.*(t-t_bar).*(y-y_bar))/sxx;
+sd = sqrt(1/sxx);
+% Loading of the slope on each log total, w (t - t_bar)/Sxx (1/s)
+used = struct('keys', {named(:)'}, 'loading', (w.*(t-t_bar)/sxx)', ...
+    'variance', (1./w)');
+end
+
+% ---------------------------------------------------------------------- %
+% Helpers
+
+function value = number(text, label)
+% Finite number of one table field
+value = str2double(text);
+if ~isfinite(value)
+    fail('CampaignTable', ['The column ' label ' needs a number.']);
+end
+end
+
+function value = integer(text, label)
+% Whole number of one table field
+value = number(text, label);
+if value ~= fix(value)
+    fail('CampaignTable', ['The column ' label ' needs a whole number.']);
+end
+end
+
+function value = coefficient(model, name)
+% Nonnegative finite variance coefficient of the variance model
+value = model.(name);
+if ~isnumeric(value) || ~isscalar(value) || ~isfinite(value) || value < 0
+    fail('VarianceModel', ['The variance model needs a nonnegative ' name '.']);
+end
+end
+
+function value = flag(text, label)
+% Logical value of one table field written as true, false, 1 or 0
+switch lower(strtrim(text))
+    case {'true', '1'}, value = true;
+    case {'false', '0'}, value = false;
+    otherwise
+        fail('CampaignTable', ['The column ' label ' needs true or false.']);
+end
+end
+
+function name = file_name(path)
+% File name of a path without its folder
+[~, name, ext] = fileparts(strrep(char(path), '\', '/'));
+name = [name ext];
+end
+
+function out = public(file)
+% File name and digest of one input, without its folder
+out = struct('name', file.name, 'sha256', file.sha256);
+end
+
+function fail(reason, message)
+error(['sootMosaic:campaign_steps:' reason], '%s', message);
+end

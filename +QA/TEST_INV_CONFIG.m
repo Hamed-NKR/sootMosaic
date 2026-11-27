@@ -315,7 +315,7 @@ switch index
         check(cfg.inversion.lambda_grid.n == 111);
         check(cfg.inversion.lambda_grid.min == 1e-8);
         check(strcmp(cfg.inversion.family_scope, 'instrument_mode'));
-        check(cfg.grid.points_per_decade == 32 && cfg.grid.grid2d_points_per_decade == 12);
+        check(cfg.grid.points_per_decade == 32 && cfg.grid.grid2d_points_per_decade == 24);
         check(cfg.grid.statistic_tol_sd == .25 && cfg.grid.sd_rel_tol == .1);
         check(cfg.report.d_cap_nm == 1400 && isempty(cfg.report.d_floor_nm));
         check(strcmp(cfg.variance.model, 'poisson_two_pass'));

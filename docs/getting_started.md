@@ -297,16 +297,17 @@ route B corrections, repeat pooling, and charge-model selection.
 
 ## Checking the install
 
-Run all 48 QA functions. A pass prints one `PASS TEST_...`
+Run all 49 QA functions. A pass prints one `PASS TEST_...`
 line per file, with all returned `pass` flags true. These checks use synthetic
 inputs or source inspection. Expected-warning cases can print warnings. The
-loop takes a few minutes, mostly in `TEST_INV_COVERAGE` at its smoke level,
-which runs one case of a subset of rows. Every row runs at the `short` level.
+loop takes two to three hours on a laptop. The longest file by far is `TEST_INV_TANDEM`, which runs
+synthetic sweeps through the tandem driver. `TEST_INV_COVERAGE` runs at its
+smoke level, one case of a subset of rows. Every row runs at the `short` level.
 
 ```matlab
 warning('on', 'all')
 checks = dir(fullfile('+QA', 'TEST_*.m'));
-assert(numel(checks) == 48)
+assert(numel(checks) == 49)
 for k = 1:numel(checks)
     [~, name] = fileparts(checks(k).name);
     report = feval(['QA.' name]);

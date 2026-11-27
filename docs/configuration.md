@@ -153,6 +153,8 @@ choice uses direct raster rendering.
 | Key | Rule | Purpose |
 | --- | --- | --- |
 | `inputs.record_ids` | Campaign | Database record ids to read, empty for all |
+| `campaigns.table`, `inputs.campaign_manifest`, `inputs.campaign_ledger`, `inputs.campaign_schema` | Campaign | Campaign table of a tandem run with its manifest, ledger and schema, each checked by SHA-256 |
+| `inputs.databases`, `inputs.exports_dir` | Campaign | Instrument databases, matched by SHA-256 to the table, and the folder of the exports of scans without a complete record |
 | `observation.dead_time_unit` | Campaign | `unknown` keeps the nominal bin exposure, `microsecond` sets the live time to the bin time less the dead time |
 | `scan.cpc_detector_mode` | Campaign, data, configuration | Counter detector mode text, from the database run header when it holds one |
 | `scan.aerosol_material_class` | Campaign, data, configuration | Material class of the aerosol, `low_organic_carbon_soot` for the `soot_fit` curve |
@@ -165,6 +167,20 @@ choice uses direct raster rendering.
 | `cpc.soot_fit.citation`, `cpc.soot_fit.material_condition`, `cpc.soot_fit.join_tolerance_1` | Configuration | Source text, required material class and the largest lift of the curve below the join |
 | `cpc.soot_fit.mode_sets` | Configuration | List with one entry per detector mode. Fields are `detector_mode`, `eq1_b_1`, `eq1_d1_nm`, `eq1_d2_nm`, `reference_seed_d50_nm`, `sibling_seed_d50_nm`, `diameter_scale_min_1`, `diameter_scale_mode_1`, `diameter_scale_max_1` and `join_diameter_nm` |
 | `observation.route_b_software_efficiency_file`, `observation.route_b_software_efficiency_file_sha256` | Campaign | Software counter efficiency array of a route B export and its digest, required under `soot_fit` |
+| `tandem.row_group_bins`, `tandem.row_block_bins` | Configuration | Acquisition bins per analysis row (5) and per streamed kernel block (1000) |
+| `tandem.variants`, `tandem.primary_variant` | Configuration | 2D variants run on the same counts, `indirect_2d` and `direct_2d`, and the one written to the validation file. `tandem.variants` may add the per-setpoint checks `peak_fit_1d` and `full_kernel_1d` |
+| `tandem.setpoint_shift_rel_sd` | Configuration | Standard deviation of the setpoint shift of the per-setpoint checks, as a share of its slope term (0.5) |
+| `tandem.sweep_gap_max_min`, `tandem.expected_run_count` | Configuration, campaign | Largest gap between steps before a flag, number of sweeps the campaign must yield |
+| `tandem.ridge.window_decades`, `tandem.ridge.edge_decades_min` | Configuration | Half width of the ridge window and the edge distance below which a column is flagged, both in decades |
+| `tandem.grid_check`, `tandem.grid_refine_max`, `tandem.ridge.comparison_dm_nm` | Configuration, campaign | Resolution and extent check of the nominal solution, the number of grid refinements it may trigger and its fixed comparison diameters |
+| `tandem.sensitivity_rows` | Configuration | Reruns of the nominal solution, `tau_s_upper`, `charge_models`, `impactor_cases`, `unweighted` and `prior_family` |
+| `tandem.route_b_gate.null_level`, `tandem.route_b_gate.null_realizations`, `tandem.route_b_gate.paired_replicates` | Configuration | Central level, null realizations and paired replicates of the provisional route B gate |
+| `tandem.power_law.reference_dm_nm` | Configuration | Reference diameter of the power-law fit (300 nm) |
+| `tandem.direct.points_per_decade`, `tandem.direct.prior_families` | Configuration | Resolution and prior families of the direct (rho, dm) grid |
+| `tandem.paired.replicates` | Configuration | Paired replicates of the variant difference, doubled until its variance settles |
+| `uncertainty.kernel_term_ranges` | Configuration, campaign | List of drawn kernel terms. Fields are `field`, `level` (`campaign`, `sweep`, `step` or `scan`), `distribution` (`uniform`, `normal`, `cpc_deficit` or `mode_triangle`) and `parameters` |
+| `run.checkpoint` | Configuration | Checkpoint per sweep and stage, bound to the code, procedure, inputs and draw plan |
+| `outputs.validation_conditions`, `outputs.private_file` | Campaign | Conditions written to the validation file and the name of the file with every condition |
 
 `opts.RequiredPaths` lists required input keys for the calling stage.
 Resolved International System of Units (SI) values are in `cfg_inv.si` when the

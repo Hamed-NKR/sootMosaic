@@ -208,6 +208,176 @@ Pass per-scan statistics or distributions and the resolved configuration to `INV
 Before a run, pass flows, temperature, and pressure to `INV.OP_RANGE` to screen setpoints.
 Sheath flows outside the instrument range are refused.
 
+### Re-process tandem sweeps
+
+`INV.main_inv_tandem(config_path, opts)` turns the route A counts of whole
+sweeps into effective density against mobility diameter. It reads the
+sweeps of a campaign table (Campaign input below) or resolved synthetic
+sweeps. The estimation of the variance coefficients from repeats is not
+part of it yet.
+
+```matlab
+result = INV.main_inv_tandem('config/main_inv/main_inv_config.local.json', ...
+    struct('Synthetic', input, 'OutputDir', 'results/inv_tandem'));
+```
+
+- The primary estimate is the indirect 2D inversion on a (da, dm) grid. Each
+  mobility column gives the centroid of log da around its maximum, which
+  `INV.RIDGE_DENSITY` converts to density. k(dm) is applied once and
+  `INV.POWER_FIT` fits the mass-mobility power law.
+- The direct variant inverts the same counts on a (rho, dm) grid. The paired
+  stage maps the indirect solution onto that grid with `INV.TRANSFORM_2D` and
+  reports the difference of the two variants from paired replicates on the
+  kernels of the same outer draws, with the weights held at the fitted
+  solutions. Parameter differences come from each variant's own fit on its
+  supported columns, with the k(dm) part of the two fits in their SDs. The
+  result states whether its variance is stable and lists every reason when
+  it did not. The replicates are Poisson counts, so under within-bin excess
+  terms of the variance model the intervals are `not evaluated`.
+- Two per-setpoint checks can run beside the 2D variants when
+  `tandem.variants` lists them (table below). Each gives one mobility
+  diameter per scan, which `INV.RHO_EFF` turns into the density at the AAC
+  setpoint. k(dm) is applied once, `INV.GROUP_AVG` averages the scans of a
+  setpoint step and `INV.POWER_FIT` fits the steps of the sweep. The slope
+  of the size distribution shifts the diameter read at a setpoint, and the
+  checks take that shift off each point with its own uncertainty. Their rows
+  go to the private file only, with `point_kind` `setpoint`, and each check
+  reports its difference from the primary fit.
+- Only ridge columns that the counts inform enter the power-law fit and the
+  validation rows. The kernel is checked at the ridge itself, on a fixed
+  lattice finer than the transfer function of one setpoint. Columns between
+  the AAC extents of the setpoints stay as diagnostics in the private file.
+- Outer draws of the kernel terms in `uncertainty.kernel_term_ranges`, the
+  scan multipliers and the drift of each sweep are paired across the sweeps
+  of a campaign and give the outer-draw covariance shared by those sweeps.
+  The first block is a pilot, and the whole campaign doubles until the
+  reported SDs, the run combination inside the campaign and the fit through
+  its stacked ridge points settle, half of the draws against all.
+- Rows and the covariance blocks of a sweep carry three statuses, each
+  `converged` or `incomplete` with its reasons (the variant comparison
+  also `not run` without the paired stage or `not evaluated`). A sweep
+  whose campaign has no finite source trend has no drift term, and its
+  `uncertainty_status` says so, as it does for a lambda evidence that was
+  not integrated to its tolerance. `uncertainty_status` covers
+  the ridge points, `combination_status` the run combination of the
+  condition, and `variant_comparison_status` the paired comparison. A
+  combination carries its own status and the comparison status of each of
+  its sweeps.
+- A ridge column is used when its centroid is clear of the grid edge, the
+  counts inform it and it passes the necessary bound on the linearized
+  covariance (in every lambda node, an SD of the centroid in log da or
+  log rho no larger than half the extent of the ridge window). The other
+  columns stay in the private file with their reason.
+- The nominal solution of every sweep, with the prior family pooled over
+  its campaign, gets a grid check on a refined and an extended grid. The
+  check compares the fitted parameters and the ridge at the fixed diameters
+  of `tandem.ridge.comparison_dm_nm`. A failed resolution check refines the
+  grid of that sweep, up to `tandem.grid_refine_max` times, and every row
+  carries the outcome in its `grid_check` column.
+- The validation file leaves out the rows of a grid whose check failed or
+  had no supported comparison. Rows of a run without the check stay in.
+  Its `readiness` field says whether the file is ready and lists every
+  reason when it is not, with the ids of the withheld rows.
+- The sensitivity rows of `tandem.sensitivity_rows` rerun the nominal
+  solution with one setting changed. The `prior_family` rows solve every
+  other prior family with the weights of the reported solution and add the
+  average over the families, each weighted by its share of the evidence of
+  the sweep. A row whose ridge lacks or flags a used column of the result is
+  not evaluated and names those diameters.
+- `INV.COMBINE_RUNS` pools the sweeps of each condition with the refined
+  interval of Jackson and Riley (2014).
+
+| Stage | Content |
+| --- | --- |
+| `two2d` | Grid, kernel, weights, lambda nodes, ridge, fit, grid check and sensitivity rows of every sweep and variant, campaign by campaign, one checkpoint per sweep and one of its draws after each block |
+| `one1d` | The 1D checks of `tandem.variants` per sweep, with the impactor cut mapped by the primary fit of `two2d`, one checkpoint per sweep. Skipped when no check is listed |
+| `routeb` | Provisional route B gate per campaign over complete scans with an export, the route row and the fallback scans of incomplete records |
+| `paired` | Variant difference from paired replicates on the kernels of the outer draws of `two2d`, checked by their digests |
+| `combine` | Pooled log10 rho_ref and Dm per condition and variant |
+| `write` | `inv_tandem_effective_density.mat`, the private file and its CSV twin, `run_record.json` |
+
+| Check in `tandem.variants` | Mobility diameter of a scan | Interval terms |
+| --- | --- | --- |
+| `peak_fit_1d` | CMD of one latent lognormal population through the full 1D kernel (`INV.PEAK_FIT`) | Fit interval, repeat scatter of the step, setpoint shift, k(dm) |
+| `full_kernel_1d` | Count median of the evidence-selected 1D inversion with the Tikhonov families (`INV.KERNEL_1D`, `INV.BAYESF`) | Posterior at the selected lambda, repeat scatter of the step, setpoint shift, k(dm) |
+
+The checks do not repeat the outer kernel draws. They correct the shift of
+a per-setpoint diameter by the slope of the size distribution to first order
+only, where the 2D inversion resolves the AAC transfer width, and their
+status names what that term assumed or could not test. Their rows
+carry the status `incomplete, no outer kernel draws` and never enter the
+validation file, the run combination or the
+paired stage. `config/main_inv/DEFAULTS.md`, section 18, lists the rules
+of the checks and what their intervals leave out.
+
+Campaign input. Without `opts.Synthetic` the driver reads the campaign table
+of `campaigns.table` and the records of `inputs.databases`.
+
+```matlab
+result = INV.main_inv_tandem('config/main_inv/main_inv_config.local.json', ...
+    struct('VarianceModel', model, 'OutputDir', 'results/inv_tandem'));
+```
+
+- The table has one row per scan. The manifest of `inputs.campaign_manifest`
+  names the table and holds its SHA-256 with those of the ledger and the
+  schema (`inputs.campaign_ledger`, `inputs.campaign_schema`). Any mismatch
+  stops the run.
+- Sweeps come from the recorded sweep key, block, step order and
+  disposition, never from the setpoint sequence. Conflicting identities, a
+  scan key twice in the table, an accepted scan without a disposition and
+  two sweeps of one day and condition that overlap in time stop the run.
+- A linked complete record gives a route A scan with live-time exposure,
+  which needs `observation.dead_time_unit`. A scan without one falls back to
+  its MCC-off export in `inputs.exports_dir` or leaves the analysis set with
+  its reason.
+- Rows with the disposition `bracket` are the SMPS-only scans around a
+  sweep. Their bin rates, summed on weights common to the sweep, give its
+  trend. The bracket scans of a sweep must have equal settings and a gas
+  state within the bounds of `config/main_inv/DEFAULTS.md`, section 18. A
+  sweep without a scan on both sides takes the trends of the other sweeps of
+  its campaign as a prior.
+- `opts.VarianceModel` carries the pooled variance coefficients, and a
+  campaign run stops without it.
+- The run record and the metadata list every input by file name and SHA-256
+  and every row, bracket rows included, with its disposition, route, reason,
+  selected state, the flags of its stand-ins and sources and the reasons of
+  its campaign values.
+
+| Column | Content |
+| --- | --- |
+| `tandem_run_key`, `block_key`, `step_order`, `disposition` | Sweep, step, its order and `member`, `member_workbook_only`, `revisit`, `excluded` or `bracket` |
+| `condition_id`, `campaign_id`, `day`, `run_use` | Labels of the sweep, one value each per sweep |
+| `scan_key`, `scan_number`, `accepted_for_density` | Scan identity and its acceptance in the run log |
+| `aac_setpoint_nm`, `aac_sheath_flow_lpm`, `aac_aerosol_flow_lpm`, `counting_flow_lpm`, `cpc_detector_mode` | Campaign values of the scan, passed to its configuration with the row as their reason |
+| `dilution_factor_ratio` | Total over software dilution of the scan. The ratio times the software dilution of the record or export goes to the observation as the total dilution |
+| `link_result`, `db_file_sha256`, `db_record_id`, `raw_arrays_complete`, `route_a_eligible` | Record of the scan and whether it is complete |
+| `export_file`, `export_sha256`, `export_mcc_on` | Export of the scan for the fallback |
+| `bracketing_scan_keys` | JSON list of the bracket scans of the sweep, each named once |
+
+A column `<name>_ledger_ids` beside a campaign value is added to its reason.
+The stand-ins for values the instrument record does not hold are listed in
+`config/main_inv/DEFAULTS.md`, section 18.
+
+`opts.Stage` starts at a later stage from the checkpoints, `opts.RunKeys`
+selects sweeps and `opts.Resume` reuses finished campaigns and the saved
+draws of an interrupted one. A checkpoint is bound
+to the code, the procedure, the resolved inputs and the draw plan, and one of
+other inputs stops the run. `opts.GateRecord` passes the gate record of the
+validation suite to the release check, and `opts.Release` asks for a
+releasable run. The procedure file is
+loaded without data and its digest goes to the release check. A scan
+configuration whose certified sections differ from the procedure is listed in
+the run record and blocks the release. The sample tubes and the charging
+temperature follow the data set and are not compared. A synthetic run is
+never releasable. `opts.Synthetic` carries resolved sweeps, each with its
+scans, their route A observations and configurations, together with the
+pooled variance coefficients. The fields are listed in the function help.
+A scan with `route` B is the fallback of an incomplete record. It never enters
+a 2D kernel and carries its export, and a scan with an export and a
+`reduction_model` enters the route B gate. The gate is a provisional
+diagnostic with one-population fits and Poisson counts, its validation is
+pending, and a pass never permits fallback numbers.
+
 ## Validate the procedure
 
 `QA.TEST_INV_COVERAGE` scores the procedure on synthetic scans. Each draw simulates
@@ -352,6 +522,11 @@ Each file is under `+INV/`. Function help gives the arguments and units.
 | `CALIB_K.m` | Density calibration factor, range flags, and source record |
 | `MASS.m` | Mass concentration from number distributions |
 | `GROUP_AVG.m` | Group means of per-scan results with Student t or day random-effects intervals |
+| `RIDGE_DENSITY.m` | Ridge centroid per mobility column of a 2D solution, its density and covariance |
+| `POWER_FIT.m` | Mass-mobility power law fitted to correlated ridge points |
+| `TRANSFORM_2D.m` | Overlap operator between two 2D grids |
+| `COMBINE_RUNS.m` | Pooled sweep parameters with shared factors and between-sweep covariance |
+| `main_inv_tandem.m` | Tandem re-processing driver |
 | `OP_RANGE.m` | DMA, AAC and tandem operating ranges at given flows |
 
 Measurement methods are cited in the [README references](../README.md#references),
