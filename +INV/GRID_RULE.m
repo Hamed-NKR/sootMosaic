@@ -354,7 +354,7 @@ end
 end
 
 function span = aac_extent(setpoints, c, draw)
-% Mapping the transfer half widths in relaxation time to diameter
+% Mapping the support of the transfer model in relaxation time to diameter
 require_recorded(c, {'scan.aac_temperature_deg_c', 'scan.aac_pressure_kpa', ...
     'scan.aac_sample_flow_lpm', 'scan.aac_sheath_flow_lpm'}, 'GRID_RULE');
 s = c.si.scan;
@@ -367,8 +367,8 @@ for j = 1:2
     [~, meta] = INV.TFER_AAC(tau, ends(j), ends(j), c, 'grid extent', ...
         1, draw.aac_width_scale_1, draw.aac_sheath_scale_1, ...
         draw.aac_transmission_scale_1);
-    target = meta.tau_set_s*(1+(2*j-3)*meta.beta/meta.width_factor);
-    if target <= 0, fail('AACRange', 'AAC lower half width reaches zero relaxation time.'); end
+    target = meta.tau_set_s*meta.support_ratio(j);
+    if target <= 0, fail('AACRange', 'AAC lower support reaches zero relaxation time.'); end
     lo = ends(j)/100;
     hi = ends(j)*100;
     for k = 1:80

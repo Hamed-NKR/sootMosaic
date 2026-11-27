@@ -187,7 +187,11 @@ Project defaults and their reasoning.
 The file has two columns, `diameter_nm` and `efficiency`, with a header row.
 Diameters increase and are positive, values lie in `[0, 1]`, and the SHA-256
 digest in `cpc.efficiency_file_sha256` is checked before the file is read. A
-diameter outside the table is refused.
+diameter outside the table is refused. A diameter within eight units in the
+last place of an end, the round-off of a unit conversion, is read at that
+end. The kernel reads the efficiency only at diameters that the classifier
+passes, so the table needs to cover the classifier response, not the wider
+support search.
 
 ## 5. Scan response
 
@@ -407,15 +411,21 @@ Moments cover the scan window, the range that the measurement observes.
 Whole-window moments get delta-method intervals. GM and GSD intervals are
 withheld and flagged when the one-population fit is rejected or when its
 number fraction above the window top exceeds `moments.edge_fraction_max`
-(0.05). These intervals are conditional on the fitted population and its
+(0.05). That fraction comes from the fitted lognormal parameters, not from
+the grid, so it holds when the grid ends at the window top. A missing or
+non-finite fraction also withholds the intervals. These intervals are conditional on the fitted population and its
 support within the window. Averages use the two-sided 95 percent Student t
 interval of the scan count on the common size support, without
 extrapolation. The t interval allows for a standard deviation estimated from
 few scans.
 
 Above the window, the number and mass fractions up to `report.d_cap_nm` are
-reported as one-sided 95 percent upper bounds and labeled exploratory, since
-the window channels constrain them only through multiply charged particles.
+reported as one-sided upper bounds at `report.bound_level` (0.95) and labeled
+exploratory, since the window channels constrain them only through multiply
+charged particles. A bound at or above one is not reported. The peak fit
+keeps its two-sided normal interval beside the bound as a sensitivity. The
+one-sided peak-fit bound of the two fractions is not yet part of the
+coverage validation.
 The 1400 nm cap is close to the 1384 nm cut calculated from the 3082 manual
 (Eq. B-1) for a 0.071 cm nozzle at 0.3 L/min, 296.15 K and 101325 Pa, using
 unit-density spheres. A null `report.d_floor_nm` keeps the window start as the lower

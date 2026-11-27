@@ -44,9 +44,13 @@ function result = PEAK_FIT(obs, grid, cfg, impactor, options)
 % Outputs:
 %     result: One-population CMD and GSD, conditional intervals, observed...
 %         ...and model window GM, evidence-inversion CMD check, whole-grid...
-%         ...latent distribution, FN/FM, second-population test and...
-%         ...sensitivity, weighted and unweighted fits, profile check with...
-%         ...its agreement flag and interval bootstrap. No channel is removed
+%         ...latent distribution, FN/FM with one-sided upper bounds at...
+%         ...report.bound_level, the population number fraction above the...
+%         ...window top (above_top_fraction_1 of each fit), the...
+%         ...second-population test and sensitivity, weighted and...
+%         ...unweighted fits, profile check with its agreement flag and...
+%         ...interval bootstrap. No channel is removed. The one-sided FN/FM...
+%         ...bound is not yet part of the coverage validation
 % ----------------------------------------------------------------------- %
 % Method: Kiasadegh et al. (2026, Sec. 3.3, Eqs. 25-31), lognormal peak;
 %     ...Sipkens et al. (2020, part I, Eqs. 23 and 28; part II, Eq. 26),
@@ -669,26 +673,30 @@ cap = max(window(2), min(cfg.report.d_cap_nm, g.nodes{1}(end)));
 statistic = @(x, mask) peak_statistics(x, g, window, cap, mass(:));
 v = statistic(f.latent_cm3_inv, true(g.Ne, 1));
 out.model_window_GM_nm = 10^v(2);
-out.above_top_fraction_1 = v(8);
-out.FN = tail_value();
-out.FM = tail_value();
+% Number fraction of the fitted populations above the window top, from...
+    % ...their parameters, so a grid that ends at the window top does not...
+    % ...hide it. The gridded share up to the grid top is kept beside it
+out.above_top_fraction_1 = sum(out.N_cm3_inv.*erfc((log(window(2))- ...
+    p(2, :))./(sqrt(2)*p(3, :)))/2)/sum(out.N_cm3_inv);
+out.above_top_grid_fraction_1 = v(8);
+out.FN = tail_value('not requested');
+out.FM = tail_value('not requested');
 tail_allowed = cfg.report.above_window && meta.tail_allowed_1 && ...
     cfg.report.d_cap_nm <= g.nodes{1}(end) && ...
     cfg.report.d_cap_nm > window(2);
 if tail_allowed
-    out.FN = tail_value(v(6));
-    if isfield(opt, 'mass_kg'), out.FM = tail_value(v(7)); end
+    out.FN = tail_value('no bound', v(6));
+    if isfield(opt, 'mass_kg'), out.FM = tail_value('no bound', v(7)); end
     if f.information_resolved_1
         % Pushing the parameter covariance to the cells, then through...
             % ...the fraction Jacobians
         state = f.latent_derivative*f.covariance*f.latent_derivative';
         [~, pushed] = INV.DELTA_PROP(f.latent_cm3_inv, ...
             (state+state')/2, statistic, true(g.Ne, 1));
-        out.FN.sd_1 = sqrt(max(0, pushed(6, 6)));
-        out.FN.interval_1 = v(6)+1.95996398454005*out.FN.sd_1*[-1, 1];
+        z = bound_quantile(cfg);
+        out.FN = with_bound(out.FN, sqrt(max(0, pushed(6, 6))), z);
         if isfield(opt, 'mass_kg')
-            out.FM.sd_1 = sqrt(max(0, pushed(7, 7)));
-            out.FM.interval_1 = v(7)+1.95996398454005*out.FM.sd_1*[-1, 1];
+            out.FM = with_bound(out.FM, sqrt(max(0, pushed(7, 7))), z);
         end
     end
 end
@@ -696,10 +704,38 @@ out.label = 'conditional on lognormal populations';
 out.fit_kind = c.kind;
 end
 
-function t = tail_value(value)
-if nargin == 0, value = NaN; end
-t = struct('value_1', value, 'sd_1', NaN, 'interval_1', [NaN, NaN], ...
+function t = tail_value(status, value)
+% Above-window fraction with its one-sided upper bound and the two-sided...
+    % ...normal interval kept as a labeled sensitivity
+if nargin < 2, value = NaN; end
+t = struct('value_1', value, 'sd_1', NaN, 'upper_1', NaN, ...
+    'status', status, 'interval_1', [NaN, NaN], ...
+    'interval_label', 'two-sided 95 percent normal interval, sensitivity only', ...
     'label', 'exploratory; conditional on population model');
+end
+
+function t = with_bound(t, sd, z)
+% One-sided upper bound at the configured level, as in MOMENTS. A bound at...
+    % ...or above one carries no information and is not reported
+t.sd_1 = sd;
+t.interval_1 = t.value_1+1.95996398454005*sd*[-1, 1];
+upper = t.value_1+z*sd;
+if upper >= 1
+    t.status = 'no bound';
+else
+    t.upper_1 = max(0, upper);
+    t.status = 'upper bound';
+end
+end
+
+function z = bound_quantile(cfg)
+% Normal quantile of the configured one-sided bound level (-)
+level = cfg.report.bound_level;
+if ~isnumeric(level) || ~isscalar(level) || ~isfinite(level) || ...
+        level <= 0.5 || level >= 1
+    fail('Config', 'Require a one-sided bound level between 0.5 and 1.');
+end
+z = sqrt(2)*erfinv(2*level-1);
 end
 
 function [gm, source] = observed_window_gm(o, raw, window)

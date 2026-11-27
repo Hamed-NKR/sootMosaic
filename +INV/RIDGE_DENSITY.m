@@ -4,7 +4,8 @@ function out = RIDGE_DENSITY(grid, states, covariances, cfg, options)
 %
 % Inputs:
 %     grid: Log INV.Grid or INV.PartialGrid in [da dm] (nm) or [rho dm]...
-%         ...with rho in kg/m3 and dm in nm
+%         ...with rho in kg/m3 and dm in nm, with equal log cells in the...
+%         ...first coordinate
 %     states: Nonnegative solutions, one column per lambda node (cm^-3)
 %     covariances: Conditional covariance of each node, one page per...
 %         ...column of states (cm^-6)
@@ -57,6 +58,13 @@ options = read_options(options);
 % Checking the grid, the solutions and their covariances
 if ~isa(grid, 'INV.Grid') || grid.dim ~= 2 || ~strcmp(grid.discrete, 'log')
     fail('Grid', 'Require a 2D log grid.');
+end
+% Centroids, spreads and window masses weight the cells equally, which...
+    % ...holds only for equal log cells of the first coordinate
+widths = diff(log10(grid.nodes{1}(:)));
+if any(abs(widths-mean(widths)) > 1e-9*mean(widths))
+    fail('UnequalCells', ...
+        'Require equal log cells in the first coordinate.');
 end
 if ~isnumeric(states) || ~isreal(states) || size(states, 1) ~= grid.Ne || ...
         isempty(states) || any(~isfinite(states(:))) || any(states(:) < 0)

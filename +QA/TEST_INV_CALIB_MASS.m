@@ -25,7 +25,7 @@ try
     tests = {@published_values, @range_flags, @configured_uncertainty, ...
         @point_file, @covariance_file, @disabled_and_refusals, ...
         @power_law_mass, @factor_once, @pairs_against_power_law, ...
-        @mass_refusals, @uncertainty_terms};
+        @mass_refusals, @uncertainty_terms, @calibration_counted_once};
     names = {'published factor values', ...
         'calibrated range flags, share and provenance', ...
         'configured uncertainty doubled outside the range', ...
@@ -36,7 +36,8 @@ try
         'factor applied once', ...
         'AAC pairs and SMPS mass of one relation', ...
         'mass input refusals', ...
-        'unavailable and invalid mass uncertainty inputs'};
+        'unavailable and invalid mass uncertainty inputs', ...
+        'shared k(dm) uncertainty counted once'};
     pass = false(size(tests));
     for case_index = 1:numel(tests)
         current = names{case_index};
@@ -171,6 +172,7 @@ end
         [grid, states, relation, analytic] = lognormal_case();
         cfg = set_k(set_k(base, 'uncertainty', 0.02), 'range_nm', [1 1e5]);
         relation.covariance = diag([0.05 0.03] .^ 2);
+        relation.covariance_includes_calibration_1 = false;
         covariance = diag((0.05 * states) .^ 2);
         result = INV.MASS(grid, states, relation, cfg, ...
             struct('covariance_cm6', covariance));
@@ -313,6 +315,8 @@ end
             'covariance_cm6', indefinite)), 'MASS:Covariance');
         % The power-law covariance obeys the same rules
         relation.covariance = zeros(2);
+        expect(@() INV.MASS(grid, states, relation, base), 'MASS:Relation');
+        relation.covariance_includes_calibration_1 = false;
         zero = INV.MASS(grid, states, relation, base);
         check(zero.u_relation_ugm3 == 0, 'Zero relation covariance.');
         relation.covariance = -eye(2);
@@ -325,6 +329,41 @@ end
         expect(@() INV.MASS(grid, states, relation, base), 'MASS:Relation');
         relation.covariance = [1 0; 0 NaN];
         expect(@() INV.MASS(grid, states, relation, base), 'MASS:Relation');
+    end
+
+    function calibration_counted_once()
+        % M = 100 ug/m3 with a 10 percent k(dm) uncertainty, already held by...
+            % ...the relation as Var(log10 rho_ref) = (0.1/ln 10)^2 and...
+            % ...Var(Dm) = 0. The relation term is 100 ln10 (0.1/ln10) = 10...
+            % ...and the total stays 10, not sqrt(10^2 + 10^2) = 14.142
+        [grid, states, relation, analytic] = lognormal_case();
+        states = states * 100 / analytic.mass_ugm3;
+        cfg = set_k(set_k(base, 'uncertainty', 0.1), 'range_nm', [1 1e5]);
+        relation.covariance = diag([(0.1 / log(10))^2, 0]);
+        relation.covariance_includes_calibration_1 = true;
+        held = INV.MASS(grid, states, relation, cfg);
+        near(held.mass_ugm3, 100, 1e-9);
+        near(held.u_relation_ugm3, 10, 1e-9);
+        near(held.u_calibration_ugm3, 10, 1e-9);
+        near(held.u_total_ugm3, 10, 1e-9);
+        check(held.calibration_in_relation_1 && ...
+            isequal(held.terms_included, {'relation'}), ...
+            'The calibration term leaves the total.');
+        % A covariance conditional on the calibration adds the term once
+        relation.covariance_includes_calibration_1 = false;
+        conditional = INV.MASS(grid, states, relation, cfg);
+        near(conditional.u_total_ugm3, sqrt(200), 1e-9);
+        near(conditional.u_total_ugm3 / held.u_total_ugm3, 1.41421, 1e-5);
+        check(~conditional.calibration_in_relation_1 && ...
+            isequal(conditional.terms_included, ...
+            {'relation', 'calibration'}), 'Both terms enter the total.');
+        % Only a calibrated relation can hold the factor
+        relation.covariance_includes_calibration_1 = true;
+        relation.calibrated_1 = false;
+        expect(@() INV.MASS(grid, states, relation, cfg), 'MASS:Relation');
+        relation.calibrated_1 = true;
+        relation.covariance_includes_calibration_1 = 1;
+        expect(@() INV.MASS(grid, states, relation, cfg), 'MASS:Relation');
     end
 
     function [grid, states, relation, analytic] = lognormal_case()
