@@ -25,7 +25,9 @@ tests = {@smps_headers, @variable_window, @impactor_missing, ...
     @reduced_routes, @weight_errors, @dilution_rules, @selection_groups, ...
     @single_and_missing, @pooling, @selection_errors, @exclusion_rules, ...
     @aac_headers, @aac_fallback, @aac_exposure, @aac_cancellation, ...
-    @aac_step, @database_roundtrip, @database_errors, @raw_observation, ...
+    @aac_step, @database_roundtrip, @database_errors, @nullable_metadata, ...
+    @malformed_metadata, @null_consumers, ...
+    @raw_observation, ...
     @data_precedence, @route_contract, @aac_distinct_nodes, ...
     @counting_sources, @polarity_signs, @voltage_holds, @counter_range, ...
     @route_b_efficiency};
@@ -38,6 +40,9 @@ names = {'SMPS labels and shifts', '235-channel variable window', ...
     'AAC missing counter fallback', 'AAC row exposures and variance', ...
     'AAC route B factor cancellation', 'AACS step header', ...
     'database and csv identity', 'database schema and layout refusals', ...
+    'null optional metadata kept out of the scan data', ...
+    'malformed metadata refused with its field', ...
+    'null metadata at the stages that use it', ...
     'raw exposure and route A refusal', 'instrument source precedence', ...
     'reduced consumer contract', 'AAC distinct diameter nodes', ...
     'recorded counting flow and AAC registry flag', 'recorded polarity signs', ...
@@ -465,7 +470,9 @@ end
             'CatenaDataRecord', 'isValid', 'InvalidNumber';
             'CatenaDataRecord', 'timestamp', 'Timestamp';
             'CatenaDataRecord', 'hvPolarity', 'MissingField';
-            'CatenaHeaderRecord', 'refGasTemperature', 'InvalidNumber';
+            'CatenaDataRecord', 'vLow', 'InvalidNumber';
+            'CatenaDataRecord', 'timeDelay', 'InvalidNumber';
+            'CatenaHeaderRecord', 'parentId', 'InvalidNumber';
             'CatenaDeviceRecord', 'parentId', 'InvalidNumber'};
         for j = 1:size(required_nulls, 1)
             [null_path, null_cfg] = database_fixture(sprintf('null_%d', j), ...
@@ -496,6 +503,159 @@ end
         csv = fullfile(dbcfg.inputs.csv_fallback_dir, 'CatenaDataRecord.csv');
         write(csv, strrep(fileread(csv), 'sheathFlow', 'missingFlow'));
         expect(@() INV.READ_SMPS_DB('', dbcfg), 'READ_SMPS_DB:MissingColumn', 'sheathFlow');
+    end
+
+    function nullable_metadata()
+        % A null optional value of the first run leaves both scans readable...
+            % ...from the database and from the csv tables. The scan data omit...
+            % ...the value, the raw record and run header keep NaN
+        optional = {
+            'CatenaHeaderRecord', 'refMeanFreePath', 'reference_mean_free_path_nm';
+            'CatenaHeaderRecord', 'refGasTemperature', 'reference_temperature_k';
+            'CatenaHeaderRecord', 'tubeLength', '';
+            'CatenaHeaderRecord', 'multiChargeCorrection', 'mcc_on';
+            'CatenaDataRecord', 'gasViscosity', 'logged_viscosity_pa_s';
+            'CatenaDataRecord', 'sheathFlow', 'dma_sheath_flow_lpm'};
+        for j = 1:size(optional, 1)
+            [null_path, null_cfg] = database_fixture(sprintf('optional_%d', j), ...
+                optional{j, 1}, optional{j, 2});
+            for reader = {'sqlite', 'csv'}
+                null_cfg.inputs.database_reader = reader{1};
+                a = INV.READ_SMPS_DB(null_path, null_cfg);
+                check(numel(a.scans) == 2);
+                raw = a.scans{1}.record;
+                if strcmp(optional{j, 1}, 'CatenaHeaderRecord')
+                    raw = a.scans{1}.run_header;
+                end
+                check(isnan(raw.(optional{j, 2})));
+                if ~isempty(optional{j, 3})
+                    check(~isfield(a.scans{1}.data.scan, optional{j, 3}) && ...
+                        isfield(a.scans{2}.data.scan, optional{j, 3}));
+                end
+            end
+        end
+        % The reference mean free path of 60 nm reaches the configuration of...
+            % ...the second scan, the first stays unresolved
+        [null_path, null_cfg] = database_fixture('optional_mfp', ...
+            'CatenaHeaderRecord', 'refMeanFreePath');
+        a = INV.READ_SMPS_DB(null_path, null_cfg);
+        first = UTILS.LOAD_MAIN_INV_CONFIG(config_file, a.scans{1}.data);
+        second = UTILS.LOAD_MAIN_INV_CONFIG(config_file, a.scans{2}.data);
+        check(isempty(first.scan.reference_mean_free_path_nm));
+        near(second.scan.reference_mean_free_path_nm, 60);
+    end
+
+    function null_consumers()
+        % Null metadata reaches the production consumers as an absent value....
+            % ...The DMA transfer stops on a null sheath flow or gas...
+            % ...temperature by name, and a campaign value of the same...
+            % ...quantity gives the transfer of the complete record. A null...
+            % ...impactor cut or window limit stops the support construction...
+            % ...by name
+        nozzle = struct('impactor_nozzle_cm', 0.071, 'impactor_flow_lpm', 0.6);
+        z = logspace(-10, -6, 400);
+        [full_path, full_cfg] = database_fixture('consumer_full');
+        % The database holds no excess flow, an instrument record of 4 L/min...
+            % ...is added to every scan
+        data = INV.READ_SMPS_DB(full_path, full_cfg).scans{1}.data;
+        data.scan.dma_excess_flow_lpm = 4;
+        expected = INV.TFER_DMA(z, 1000, 1, ...
+            UTILS.LOAD_MAIN_INV_CONFIG(config_file, data));
+        check(any(expected > 0));
+        nulls = {'sheathFlow', 'scan.dma_sheath_flow_lpm', ...
+            'dma_sheath_flow_lpm', 4; 'gasTemperature', ...
+            'scan.dma_temperature_deg_c', 'dma_temperature_deg_c', 24};
+        for j = 1:size(nulls, 1)
+            [null_path, null_cfg] = database_fixture(['consumer_' ...
+                nulls{j, 1}], 'CatenaDataRecord', nulls{j, 1});
+            data = INV.READ_SMPS_DB(null_path, null_cfg).scans{1}.data;
+            data.scan.dma_excess_flow_lpm = 4;
+            c = UTILS.LOAD_MAIN_INV_CONFIG(config_file, data);
+            expect(@() INV.TFER_DMA(z, 1000, 1, c), ...
+                'TFER_DMA:MissingRecordedInput', nulls{j, 2});
+            filled = campaign_of(nulls(j, 3), nulls{j, 4});
+            c = UTILS.LOAD_MAIN_INV_CONFIG(config_file, data, filled);
+            check(strcmp(reading(c, nulls{j, 2}).source, 'campaign'));
+            check(isequal(INV.TFER_DMA(z, 1000, 1, c), expected));
+        end
+        % The support construction names the first null input it needs
+        for field = {'d50', 'scan.impactor_d50_nm'; ...
+                'lowerSize', 'scan.window_min_nm'}'
+            [null_path, null_cfg] = database_fixture(['consumer_' field{1}], ...
+                'CatenaDataRecord', field{1});
+            data = INV.READ_SMPS_DB(null_path, null_cfg).scans{1}.data;
+            data.instruments = nozzle;
+            c = UTILS.LOAD_MAIN_INV_CONFIG(config_file, data);
+            expect(@() INV.GRID_RULE(struct(), c, 1000), ...
+                'GRID_RULE:MissingRecordedInput', field{2});
+        end
+    end
+
+    function row = reading(c, path)
+        % Reading record of one resolved path
+        row = c.reading(strcmp({c.reading.path}, path));
+    end
+
+    function campaign = campaign_of(keys, values)
+        % Campaign record of scan values with a synthetic reason each
+        campaign = struct('values', struct('scan', struct()), ...
+            'reasons', struct('scan', struct()));
+        for m = 1:numel(keys)
+            campaign.values.scan.(keys{m}) = values(m);
+            campaign.reasons.scan.(keys{m}) = 'Synthetic campaign record';
+        end
+    end
+
+    function malformed_metadata()
+        % A value that is present but not a finite number is refused with...
+            % ...its field by the database and by the csv tables. A null of...
+            % ...the same fields is omitted, see nullable_metadata
+        targets = {'CatenaHeaderRecord', 'refMeanFreePath', 'id=11';
+            'CatenaDataRecord', 'gasViscosity', 'id=1'};
+        for j = 1:size(targets, 1)
+            [db_path, dbcfg] = database_fixture(sprintf('malformed_%d', j));
+            db = sqlite(db_path, 'connect');
+            close_db = onCleanup(@() close(db));
+            % Text that does not convert, empty or blank text, complex text,...
+                % ...text and real infinities and binary storage
+            for value = {'''abc''', '''''', '''   ''', '''1+2i''', ...
+                    '''Inf''', '9e999', 'X''01'''}
+                exec(db, ['UPDATE ' targets{j, 1} ' SET "' targets{j, 2} ...
+                    '" = ' value{1} ' WHERE ' targets{j, 3}]);
+                expect(@() INV.READ_SMPS_DB(db_path, dbcfg), ...
+                    'READ_SMPS_DB:InvalidNumber', targets{j, 2});
+            end
+            delete(close_db);
+            csvcfg = dbcfg;
+            csvcfg.inputs.database_reader = 'csv';
+            csv = fullfile(csvcfg.inputs.csv_fallback_dir, ...
+                [targets{j, 1} '.csv']);
+            original = fileread(csv);
+            for value = {'abc', '1+2i', 'Inf'}
+                write(csv, with_cell(original, targets{j, 2}, value{1}));
+                expect(@() INV.READ_SMPS_DB('', csvcfg), ...
+                    'READ_SMPS_DB:InvalidNumber', targets{j, 2});
+            end
+            % A blank csv cell is a missing value and the import goes on
+            write(csv, with_cell(original, targets{j, 2}, '   '));
+            a = INV.READ_SMPS_DB('', csvcfg);
+            check(numel(a.scans) == 2);
+            % A number written as text in the csv table is read
+            write(csv, with_cell(original, targets{j, 2}, '7e-8'));
+            a = INV.READ_SMPS_DB('', csvcfg);
+            check(numel(a.scans) == 2);
+        end
+    end
+
+    function text = with_cell(text, column, value)
+        % Csv text with the cell of the first data row in the named column...
+            % ...replaced by value
+        rows = strsplit(strrep(text, sprintf('\r\n'), newline), newline);
+        header = strsplit(rows{1}, ',');
+        cells = regexp(rows{2}, '"(?:[^"]|"")*"', 'match');
+        cells{strcmp(header, column)} = ['"' value '"'];
+        rows{2} = strjoin(cells, ',');
+        text = strjoin(rows, newline);
     end
 
     function raw_observation()
@@ -663,6 +823,34 @@ end
         check(out.cases{1}.accepted_count == 1);
         check(out.cases{1}.scans{1}.scan_index == 1);
         check(any(startsWith({out.excluded.reason}, 'X3')));
+        check(any(contains(out.report, 'X3 counter check unresolved')));
+        % 15000 counts in a 0.020 s bin with 10000 us dead time at 0.3 L/min,...
+            % ...5 cm^3/s. Nominal time gives 150000 cm^-3, below the limit,...
+            % ...the live time of 0.010 s gives 300000 cm^-3, above it
+        q = 0.3*1000/60;
+        nominal = 15000/(q*0.020);
+        live = 15000/(q*(0.020-10000e-6));
+        near([q, nominal, live], [5, 150000, 300000]);
+        check(nominal < 200000 && live > 200000);
+        dead = a;
+        dead.scans{1}.channels.values = [15000; 1; 1; 1];
+        dead.scans{1}.dead_time.values = [10000; 0; 0; 0];
+        out = INV.SELECT_SCANS(dead, c, cfg);
+        check(out.cases{1}.accepted_count == 1 && any(contains(out.report, ...
+            'Case 1 scan 1: X3 counter check unresolved')));
+        live_cfg = cfg;
+        live_cfg.observation.dead_time_unit = 'microsecond';
+        out = INV.SELECT_SCANS(dead, c, live_cfg);
+        check(isempty(out.cases) && ...
+            sum(startsWith({out.excluded.reason}, 'X3')) == 2);
+        % The observation uses the same live time, its detector concentration...
+            % ...is the dilution-corrected value times the dilution
+        ocfg = UTILS.LOAD_MAIN_INV_CONFIG(config_file, dead.scans{1}.data);
+        ocfg.mode = 'smps_1d'; ocfg.smps_1d.route = 'A';
+        ocfg.scan.dilution_factor = 20;
+        ocfg.observation.dead_time_unit = 'microsecond';
+        o = INV.OBSERVATION(dead.scans{1}, ocfg);
+        near(o.raw_concentration_cm3_inv(1)/o.dilution_factor_ratio, live);
         a.scans{1}.data.scan = rmfield(a.scans{1}.data.scan, 'counting_flow_lpm');
         campaign.values.scan.counting_flow_lpm = 0.3;
         campaign.reasons.scan.counting_flow_lpm = 'Synthetic scan record';

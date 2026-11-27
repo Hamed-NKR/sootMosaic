@@ -31,7 +31,8 @@ names = {'example without a local file', 'dictionary coverage both ways', ...
     'impactor registry and SI range', 'array segment conversion', ...
     'inversion grid and report defaults', 'registry dictionary coverage', ...
     'provenance digests', 'invalid source types and campaign shape', ...
-    'dictionary defaults without extends', 'soot_fit mode sets as a list'};
+    'dictionary defaults without extends', 'soot_fit mode sets as a list', ...
+    'retired key refused by name'};
 pass = false(size(names));
 for k = 1:numel(names)
     directory = fullfile(folder, sprintf('case_%02d', k));
@@ -77,7 +78,12 @@ switch index
         check_paths(paths, known);
         for k = 1:numel(rows)
             row = rows{k};
-            if ~contains(row.path, '[]')
+            % The example holds every active key and no retired one
+            retired = isfield(row, 'status') && strcmp(row.status, 'retired');
+            if retired
+                check(~has_path(raw, row.path) && isfield(row, 'replaced_by') && ...
+                    ~isfield(row, 'default') && strcmp(row.type, 'any'));
+            elseif ~contains(row.path, '[]')
                 check(has_path(raw, row.path));
             end
             check(isfield(row, 'citation') && ~isempty(row.citation));
@@ -398,6 +404,69 @@ switch index
         clear cleanup
         fails(@() load_config(file, data, campaign, opts), ...
             'sootMosaic:CONFIG_READ:InvalidName');
+    case 29
+        % The retired share key is refused by name with the key that...
+            % ...replaces it, with or without Strict, an explicit null...
+            % ...included, and its value never reaches the new key
+        file = overlay(opts, struct('diagnostics', ...
+            struct('profile_departure_share_max', 0.05)));
+        for strict = [false, true]
+            opts.Strict = strict;
+            try
+                load_config(file, data, campaign, opts);
+                error('sootMosaic:QA:InvConfigFailed', 'Expected a refusal.');
+            catch err
+                check(strcmp(err.identifier, ...
+                    'sootMosaic:LOAD_MAIN_INV_CONFIG:RetiredKey') && ...
+                    contains(err.message, ...
+                    'diagnostics.profile_departure_tail_probability_max'));
+            end
+        end
+        file = fullfile(opts.ConfigDirectory, 'retired_null.json');
+        fid = fopen(file, 'wb');
+        cleanup = onCleanup(@() fclose(fid));
+        fwrite(fid, ['{"extends":"main_inv_config.example.json",' ...
+            '"diagnostics":{"profile_departure_share_max":null}}'], 'char');
+        clear cleanup
+        for strict = [false, true]
+            opts.Strict = strict;
+            fails(@() load_config(file, data, campaign, opts), ...
+                'sootMosaic:LOAD_MAIN_INV_CONFIG:RetiredKey');
+        end
+        opts.Strict = false;
+        % A configuration without the retired key resolves exactly as with...
+            % ...the retired row absent from the dictionary, digest included
+        with_row = load_config(example, data, campaign, opts);
+        text = fileread(dictionary);
+        lines = strsplit(text, newline);
+        keep = ~contains(lines, '"status":"retired"');
+        check(sum(~keep) == 1);
+        fid = fopen(dictionary, 'wb');
+        cleanup = onCleanup(@() fclose(fid));
+        fwrite(fid, strjoin(lines(keep), newline), 'char');
+        clear cleanup
+        without_row = load_config(example, data, campaign, opts);
+        check(strcmp(INV.RELEASE_GATE('configuration', ...
+            with_row).configuration_digest, INV.RELEASE_GATE( ...
+            'configuration', without_row).configuration_digest));
+        check(isequaln(rmfield(with_row, 'provenance'), ...
+            rmfield(without_row, 'provenance')));
+        % The new key is a probability, its default is 0.05
+        cfg = load_config(example, data, campaign, opts);
+        near(cfg.diagnostics.profile_departure_tail_probability_max, 0.05);
+        check(~isfield(cfg.diagnostics, 'profile_departure_share_max'));
+        cfg = load_config(overlay(opts, struct('diagnostics', ...
+            struct('profile_departure_tail_probability_max', 0.01))), ...
+            data, campaign, opts);
+        near(cfg.diagnostics.profile_departure_tail_probability_max, 0.01);
+        try
+            load_config(overlay(opts, struct('diagnostics', ...
+                struct('profile_departure_tail_probability_max', 1.5))), ...
+                data, campaign, opts);
+            error('sootMosaic:QA:InvConfigFailed', 'Expected a bound refusal.');
+        catch err
+            check(startsWith(err.identifier, 'sootMosaic:CONFIG_READ:'));
+        end
 end
 end
 

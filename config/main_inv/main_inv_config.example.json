@@ -476,7 +476,7 @@
     "agreement_level": 0.95,
     "term_response_level": 0.99,
     "profile_departure_sd": 1,
-    "profile_departure_share_max": 0.05,
+    "profile_departure_tail_probability_max": 0.05,
     "impactor_flow_range_lpm": [
       0.6,
       2.1

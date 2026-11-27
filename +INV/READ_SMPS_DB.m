@@ -18,7 +18,15 @@ function result = READ_SMPS_DB(file, cfg)
 %         ...text for missing text. Incomplete records (empty or short...
 %         ...arrays, unequal lengths) go to excluded with reason X6, with...
 %         ...their array lengths, partial arrays and scan fields. The scan...
-%         ...data carry cpc_detector_mode from the run header
+%         ...data carry cpc_detector_mode from the run header. Record and...
+%         ...header identities, timing, voltages and delays must be finite....
+%         ...A null optional value (flows, gas state, logged and reference...
+%         ...gas properties, window, impactor cut, dilution, correction...
+%         ...flags) is left out of the scan data, for the stage that uses it...
+%         ...to take another source or stop. A value that is present but not...
+%         ...a finite number (text that does not convert, binary storage or...
+%         ...an infinity) is refused with its table and field when the reader...
+%         ...uses it. Missing columns stop the read
 % ----------------------------------------------------------------------- %
 % Method: SMPS software manual (2019, version 11, pp. 4-7, 4-9, A-1,...
 %     ...D-1 and D-2); Wiedensohler et al. (2012, Appendix A5.1).
@@ -91,8 +99,14 @@ for t = 1:3
                 if any(strcmp(names{n}, text_columns{t}))
                     if ismissing(value), value = ""; end
                     values{j, n} = char(value);
+                elseif ismissing(value) || strlength(strtrim(value)) == 0
+                    % An empty cell is a missing number
+                    values{j, n} = NaN;
                 else
+                    % Text that is not a number stays text, refused where...
+                        % ...the number is used
                     values{j, n} = str2double(value);
+                    if isnan(values{j, n}), values{j, n} = char(value); end
                 end
             end
         end
@@ -111,13 +125,23 @@ for t = 1:3
     for j = 1:size(values, 1)
         records{t}{j} = cell2struct(values(j, :), record_names, 2);
         if t == 2
+            % Header identities must be finite, the other listed header...
+                % ...numbers keep NaN for a null so that a header that is...
+                % ...not used never stops the read
             for n = 1:numel(columns{t})
                 key = columns{t}{n};
-                records{t}{j}.(key) = numeric(records{t}{j}.(key));
+                field = [tables{t} '.' key];
+                if any(strcmp(key, {'id', 'parentId'}))
+                    records{t}{j}.(key) = numeric(records{t}{j}.(key), field);
+                else
+                    records{t}{j}.(key) = ...
+                        optional_number(records{t}{j}.(key), field);
+                end
             end
         elseif t == 3
-            records{t}{j}.id = numeric(records{t}{j}.id);
-            records{t}{j}.parentId = numeric(records{t}{j}.parentId);
+            records{t}{j}.id = numeric(records{t}{j}.id, [tables{t} '.id']);
+            records{t}{j}.parentId = numeric(records{t}{j}.parentId, ...
+                [tables{t} '.parentId']);
         end
     end
 end
@@ -127,28 +151,31 @@ result = struct('source_kind', 'smps_database', 'scans', {{}}, ...
     'expected_length', {}, 'counts_partial', {}, 'dead_partial', {}, ...
     'timing_scale_s', {}, 'scan', {}), ...
     'report', {{'Dead-time units and count correction remain unresolved.'}});
+% Record fields with their scan names, scale and whether the acquisition...
+    % ...needs them. A null optional value is left out of the scan data, so...
+    % ...the stage that uses it applies its own source or stops
 map = {
-    'sheathFlow', 'dma_sheath_flow_lpm', 1;
-    'aerosolFlow', 'dma_aerosol_flow_lpm', 1;
-    'detectorInletFlow', 'counter_inlet_flow_lpm', 1;
-    'gasTemperature', 'dma_temperature_deg_c', 1;
-    'gasPressure', 'dma_pressure_kpa', 1;
-    'gasViscosity', 'logged_viscosity_pa_s', 1;
-    'meanFreePath', 'logged_mean_free_path_nm', 1e9;
-    'vLow', 'voltage_low_v', 1;
-    'vHigh', 'voltage_high_v', 1;
-    'timeDelay', 'delay_s', 1;
-    'timeDelayAdjustment', 'delay_adjustment_s', 1;
-    'lowerSize', 'window_min_nm', 1;
-    'upperSize', 'window_max_nm', 1;
-    'd50', 'impactor_d50_nm', 1;
-    'dilution', 'software_dilution_factor', 1};
+    'sheathFlow', 'dma_sheath_flow_lpm', 1, false;
+    'aerosolFlow', 'dma_aerosol_flow_lpm', 1, false;
+    'detectorInletFlow', 'counter_inlet_flow_lpm', 1, false;
+    'gasTemperature', 'dma_temperature_deg_c', 1, false;
+    'gasPressure', 'dma_pressure_kpa', 1, false;
+    'gasViscosity', 'logged_viscosity_pa_s', 1, false;
+    'meanFreePath', 'logged_mean_free_path_nm', 1e9, false;
+    'vLow', 'voltage_low_v', 1, true;
+    'vHigh', 'voltage_high_v', 1, true;
+    'timeDelay', 'delay_s', 1, true;
+    'timeDelayAdjustment', 'delay_adjustment_s', 1, true;
+    'lowerSize', 'window_min_nm', 1, false;
+    'upperSize', 'window_max_nm', 1, false;
+    'd50', 'impactor_d50_nm', 1, false;
+    'dilution', 'software_dilution_factor', 1, false};
 refmap = {
-    'refGasTemperature', 'reference_temperature_k', 1;
-    'refGasPressure', 'reference_pressure_kpa', 1;
-    'refGasViscosity', 'reference_viscosity_pa_s', 1;
-    'refMeanFreePath', 'reference_mean_free_path_nm', 1e9;
-    'sutherlandConstant', 'reference_sutherland_k', 1};
+    'refGasTemperature', 'reference_temperature_k', 1, false;
+    'refGasPressure', 'reference_pressure_kpa', 1, false;
+    'refGasViscosity', 'reference_viscosity_pa_s', 1, false;
+    'refMeanFreePath', 'reference_mean_free_path_nm', 1e9, false;
+    'sutherlandConstant', 'reference_sutherland_k', 1, false};
 wanted = selected_records(records{1}, cfg);
 parsed = cell(numel(records{1}), 1);
 scales = struct('parent', num2cell(NaN(numel(records{1}), 1)), ...
@@ -173,8 +200,8 @@ for k = wanted(:)'
     raw = records{1}{k};
     valid = logical_field(raw.isValid, 'isValid');
     if ~valid
-        result.excluded(end+1) = excluded_entry(k, numeric(raw.id), ...
-            'X1: isValid false');
+        result.excluded(end+1) = excluded_entry(k, ...
+            numeric(raw.id, 'CatenaDataRecord.id'), 'X1: isValid false');
         continue
     end
     p = parsed{k};
@@ -205,7 +232,8 @@ for k = wanted(:)'
     scan = build_scan(k, raw, head, device, p.counts, p.dead, scale, ...
         p.up * scale, map, refmap);
     scan.flags{end+1} = 'Incomplete raw record.';
-    entry = excluded_entry(k, numeric(raw.id), 'X6: incomplete raw record');
+    entry = excluded_entry(k, numeric(raw.id, 'CatenaDataRecord.id'), ...
+        'X6: incomplete raw record');
     entry.run_id = parent;
     entry.counts_length = numel(p.counts);
     entry.dead_length = numel(p.dead);
@@ -224,12 +252,12 @@ p = [];
 if ~logical_field(raw.isValid, 'isValid'), return; end
 p = struct('counts', series(raw.countsData, 'countsData'), ...
     'dead', series(raw.deadTimeData, 'deadTimeData'));
-rate = numeric(raw.samplesPerSecond);
+rate = numeric(raw.samplesPerSecond, 'CatenaDataRecord.samplesPerSecond');
 if rate <= 0, fail('SampleRate', 'samplesPerSecond must be positive.'); end
-up = numeric(raw.tUp);
+up = numeric(raw.tUp, 'CatenaDataRecord.tUp');
 p.rate = rate;
 p.up = up;
-p.parent = numeric(raw.parentId);
+p.parent = numeric(raw.parentId, 'CatenaDataRecord.parentId');
 p.scale = NaN;
 p.complete = false;
 if numel(p.counts) == numel(p.dead) && ~isempty(p.counts)
@@ -247,12 +275,13 @@ end
 function scan = build_scan(k, raw, head, device, counts, dead, scale, ...
         duration_s, map, refmap)
 % Assembling one scan from a database record, its header and its device
-dt = 1 / numeric(raw.samplesPerSecond);
-up = numeric(raw.tUp);
-parent = numeric(raw.parentId);
+dt = 1 / numeric(raw.samplesPerSecond, 'CatenaDataRecord.samplesPerSecond');
+up = numeric(raw.tUp, 'CatenaDataRecord.tUp');
+parent = numeric(raw.parentId, 'CatenaDataRecord.parentId');
 scan = struct('source_kind', 'smps_database', 'scan_index', k, ...
-    'record_id', numeric(raw.id), 'run_id', parent, ...
-    'run_scan_index', numeric(raw.dataIndex), 'flags', ...
+    'record_id', numeric(raw.id, 'CatenaDataRecord.id'), 'run_id', parent, ...
+    'run_scan_index', numeric(raw.dataIndex, 'CatenaDataRecord.dataIndex'), ...
+    'flags', ...
     {{'Provisional exposure; dead-time semantics unresolved.'}}, ...
     'dilution_applied', false);
 scan.timestamp_text = char(string(raw.timestamp));
@@ -273,26 +302,37 @@ scan.channels = struct('values', counts, 'quantity', 'raw counts', ...
     'unit', 'counts', 'time_s', (0:numel(counts)-1)' * dt);
 scan.dead_time = struct('values', dead, 'quantity', 'deadTimeData', ...
     'unit', 'unknown', 'used_in_exposure', false);
-scan.raw_timing = struct('tLow', numeric(raw.tLow), 'tUp', up, ...
-    'tHigh', numeric(raw.tHigh), 'tDown', numeric(raw.tDown));
+low = numeric(raw.tLow, 'CatenaDataRecord.tLow');
+high = numeric(raw.tHigh, 'CatenaDataRecord.tHigh');
+retrace = numeric(raw.tDown, 'CatenaDataRecord.tDown');
+scan.raw_timing = struct('tLow', low, 'tUp', up, 'tHigh', high, ...
+    'tDown', retrace);
 scan.timing_scale_s = scale;
 scan.timing_reason = ...
     'Time scale checked against list length and samplesPerSecond.';
-scan.purge_time_s = numeric(raw.purgeTime);
+scan.purge_time_s = numeric(raw.purgeTime, 'CatenaDataRecord.purgeTime');
 scan.data.scan = struct('valid', true, 'counts', counts, ...
     'timestamp', scan.timestamp_text, 'bin_time_s', dt, ...
-    'up_time_s', duration_s, 'low_hold_s', numeric(raw.tLow) * scale, ...
-    'high_hold_s', numeric(raw.tHigh) * scale, ...
-    'retrace_time_s', numeric(raw.tDown) * scale, ...
-    'purge_time_s', scan.purge_time_s, ...
-    'mcc_on', logical_field(head.multiChargeCorrection, 'MCC'), ...
-    'dlc_on', logical_field(head.diffusionLossCorrection, 'DLC'));
+    'up_time_s', duration_s, 'low_hold_s', low * scale, ...
+    'high_hold_s', high * scale, 'retrace_time_s', retrace * scale, ...
+    'purge_time_s', scan.purge_time_s);
+% Correction flags of the run header, left out when the header holds none
+flags = {'multiChargeCorrection', 'mcc_on', 'MCC'; ...
+    'diffusionLossCorrection', 'dlc_on', 'DLC'};
+for j = 1:size(flags, 1)
+    if isfinite(head.(flags{j, 1}))
+        scan.data.scan.(flags{j, 2}) = logical_field(head.(flags{j, 1}), ...
+            flags{j, 3});
+    end
+end
+% Acquisition values must be finite, optional values enter when present
 for j = 1:size(map, 1)
-    scan.data.scan.(map{j, 2}) = numeric(raw.(map{j, 1})) * map{j, 3};
+    scan.data.scan = put_value(scan.data.scan, map(j, :), ...
+        raw.(map{j, 1}), 'CatenaDataRecord');
 end
 for j = 1:size(refmap, 1)
-    scan.data.scan.(refmap{j, 2}) = ...
-        numeric(head.(refmap{j, 1})) * refmap{j, 3};
+    scan.data.scan = put_value(scan.data.scan, refmap(j, :), ...
+        head.(refmap{j, 1}), 'CatenaHeaderRecord');
 end
 if isfield(head, 'waterCpcDetMode') && ~isempty(head.waterCpcDetMode)
     scan.data.scan.cpc_detector_mode = char(string(head.waterCpcDetMode));
@@ -308,8 +348,10 @@ scan.data.scan.high_voltage_polarity = lower(char(string(raw.hvPolarity)));
 scan.data.scan.particle_polarity = ...
     particle_polarity(scan.data.scan.high_voltage_polarity);
 key = 'detectorCountingFlow';
-if isfield(raw, key) && ~isempty(raw.(key)) && isfinite(raw.(key))
-    scan.data.scan.counting_flow_lpm = numeric(raw.(key));
+if isfield(raw, key)
+    flow = optional_number(raw.(key), ...
+        'CatenaDataRecord.Detector Counting Flow (L/min)');
+    if isfinite(flow), scan.data.scan.counting_flow_lpm = flow; end
 end
 scan.record = raw;
 scan.run_header = head;
@@ -359,8 +401,11 @@ wanted = sort(where);
 end
 
 function values = read_nullable(db, table_name, names, text_names)
-% Fetching nonnull values with explicit null and storage-type markers
-expressions = cell(1, 3*numel(names));
+% Fetching nonnull values with explicit null and storage-type markers. A...
+%     ...number column keeps NaN for a null only, text stored in it is...
+%     ...converted or kept as text, refused where the number is used, and...
+%     ...binary storage stays binary
+expressions = cell(1, 4*numel(names));
 is_text = ismember(names, text_names);
 for n = 1:numel(names)
     quoted = ['"' strrep(names{n}, '"', '""') '"'];
@@ -372,7 +417,8 @@ for n = 1:numel(names)
         value = ['CASE WHEN ' kind ' IN (''integer'', ''real'') THEN ' ...
             quoted ' ELSE 0 END'];
     end
-    expressions(3*n-2:3*n) = {value, [quoted ' IS NULL'], kind};
+    stored = ['CASE WHEN ' kind ' = ''text'' THEN ' quoted ' ELSE '''' END'];
+    expressions(4*n-3:4*n) = {value, [quoted ' IS NULL'], kind, stored};
 end
 rows = fetch(db, ['SELECT ' strjoin(expressions, ',') ' FROM "' ...
     table_name '" ORDER BY "id"']);
@@ -380,20 +426,26 @@ if istable(rows), rows = table2cell(rows); end
 values = cell(size(rows, 1), numel(names));
 for n = 1:numel(names)
     for j = 1:size(rows, 1)
-        kind = char(string(rows{j, 3*n}));
-        is_null = logical(rows{j, 3*n-1});
+        kind = char(string(rows{j, 4*n-1}));
+        is_null = logical(rows{j, 4*n-2});
         if strcmp(kind, 'blob')
             values{j, n} = uint8([]);
         elseif is_text(n)
             % An empty text comes back as a missing value, like a null
-            text = string(rows{j, 3*n-2});
+            text = string(rows{j, 4*n-3});
             if is_null || ismissing(text), values{j, n} = '';
             else, values{j, n} = char(text);
             end
-        elseif is_null || ~any(strcmp(kind, {'integer', 'real'}))
+        elseif is_null
             values{j, n} = NaN;
+        elseif strcmp(kind, 'text')
+            % Text in a number column, converted when it is a number
+            text = string(rows{j, 4*n});
+            values{j, n} = str2double(text);
+            if ismissing(text), text = ""; end
+            if isnan(values{j, n}), values{j, n} = char(text); end
         else
-            values{j, n} = double(rows{j, 3*n-2});
+            values{j, n} = double(rows{j, 4*n-3});
         end
     end
 end
@@ -416,17 +468,52 @@ end
 end
 
 function value = logical_field(raw, label)
-value = numeric(raw);
+value = numeric(raw, label);
 if ~ismember(value, [0 1]), fail('InvalidFlag', label); end
 value = logical(value);
 end
 
-function value = numeric(raw)
-if isnumeric(raw), value = double(raw);
-else, value = str2double(string(raw));
+function value = numeric(raw, label)
+% Finite number of a required database field, refused with its name when it...
+%     ...is null, missing or not a finite number
+if nargin < 2, label = 'a database field'; end
+value = optional_number(raw, label);
+if isnan(value)
+    fail('InvalidNumber', ['Expected a finite number in ' label '.']);
 end
-if ~isscalar(value) || ~isfinite(value)
-    fail('InvalidNumber', 'Expected a finite scalar database field.');
+end
+
+function value = optional_number(raw, label)
+% Number of an optional database field. The decoders turn a null and an...
+%     ...empty csv cell into a real NaN, the missing value, given back as...
+%     ...NaN. Anything else must be a finite real number. Text, empty or...
+%     ...not, that does not convert, binary storage, a complex value or an...
+%     ...infinity is refused with its name
+if nargin < 2, label = 'a database field'; end
+if isnumeric(raw) && isscalar(raw) && isreal(raw) && isnan(raw)
+    value = NaN;
+    return
+end
+value = NaN(2, 1);
+if isnumeric(raw) && isscalar(raw)
+    value = double(raw);
+elseif ischar(raw) || (isstring(raw) && isscalar(raw))
+    value = str2double(string(raw));
+end
+if ~isscalar(value) || ~isreal(value) || ~isfinite(value)
+    fail('InvalidNumber', [label ' holds a value that is not a finite number.']);
+end
+end
+
+function data = put_value(data, entry, raw, table_name)
+% Scan value of one mapped field, entry holding the record name, the scan...
+%     ...name, the scale and whether the value is required
+label = [table_name '.' entry{1}];
+if entry{4}
+    data.(entry{2}) = numeric(raw, label) * entry{3};
+else
+    value = optional_number(raw, label);
+    if isfinite(value), data.(entry{2}) = value * entry{3}; end
 end
 end
 

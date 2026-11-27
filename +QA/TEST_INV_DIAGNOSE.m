@@ -20,14 +20,21 @@ try
     rng(7305, 'twister');
     % Checks to run, in the order of their names
     tests = {@lambda_edges, @lambda_spread, @structure_test, ...
-        @predictive_checks, @crosscheck, @family_change, @grid_wrap, ...
+        @predictive_checks, @noise_reference, @replicate_moments, ...
+        @forwarded_options, @constrained_draws, ...
+        @crosscheck, @family_change, @grid_wrap, ...
         @bound_share, @sampler, @paired, @tail_and_aac, @nuisance, ...
         @impactor, @variants, @terms, @profiles, @all_checks, ...
         @release_decisions};
     % Entry names in the order of the checks
     names = {'Evidence maximum near a grid edge', 'Lambda posterior width', ...
         'Runs test and lag-one autocorrelation', ...
-        'Global and draw predictive checks', 'Lambda cross-checks', ...
+        'Global and draw predictive checks', ...
+        'Predictive reference with the noise model and floor of the fit', ...
+        'Replicate means, variances and covariance of the noise model', ...
+        'Options of the run reach every refit', ...
+        'Posterior draws restricted to nonnegative values', ...
+        'Lambda cross-checks', ...
         'Prior family sensitivity', 'Grid sensitivity report', ...
         'Active bound share', 'Sampler agreement and split R-hat', ...
         'Up and down and route agreement', 'Tail bound and AAC distance', ...
@@ -134,6 +141,211 @@ end
         expect(@() INV.DIAGNOSE('global_predictive', fit, cfg, ...
             struct('reference', 'other', 'replicates', 3)), ...
             'sootMosaic:DIAGNOSE:Reference');
+    end
+
+    function noise_reference()
+        % Mean of 100 counts in each of 30 bins and a within-scan variance...
+            % ...of 400 counts^2, so a bin has variance 100 + 400 = 500
+        n = 30;
+        t = linspace(-1, 1, n)';
+        a = exp(-((t-t').^2)/(2*0.15^2));
+        a = 40*a./sum(a, 2);
+        mu = a*(2.5*ones(n, 1));
+        near(mu, 100*ones(n, 1), 1e-12);
+        y = round(mu+sqrt(500)*randn(n, 1));
+        fit = fit_of(a, y, sqrt(500)*ones(n, 1));
+        noisy = fit;
+        noisy.extra_variance_counts2 = @(m) 400*ones(size(m));
+        o = struct('replicates', 100, 'seed', 3, ...
+            'reference', 'fixed_weight_reselect');
+        plain = INV.DIAGNOSE('global_predictive', fit, cfg, o);
+        model = INV.DIAGNOSE('global_predictive', noisy, cfg, o);
+        check(strcmp(plain.noise_model, 'poisson') && ...
+            strcmp(model.noise_model, 'poisson_gaussian'));
+        % Before the refit, at the true mean and with the unfloored model...
+            % ...variance, each standardized squared residual has expectation...
+            % ...500/500 = 1 under the model and 100/500 = 0.2 for Poisson...
+            % ...replicates. The refit removes part of each sum, so the...
+            % ...reference sums differ by a factor near 5, not exactly 5
+        ratio = mean(model.reference)/mean(plain.reference);
+        check(ratio > 4 && ratio < 6);
+        % The fit of correctly specified noise passes against its own model...
+            % ...and is flagged against a Poisson reference
+        check(~model.flag && plain.flag);
+        % A common scale is drawn and invalid noise models are refused
+        scaled = noisy;
+        scaled.between_ratio2 = 0.01;
+        o.replicates = 5;
+        check(numel(INV.DIAGNOSE('global_predictive', scaled, cfg, ...
+            o).reference) == 5);
+        bad = fit;
+        bad.between_ratio2 = -1;
+        expect(@() INV.DIAGNOSE('global_predictive', bad, cfg, o), ...
+            'sootMosaic:DIAGNOSE:NoiseModel');
+        bad = fit;
+        bad.extra_variance_counts2 = @(m) -ones(size(m));
+        expect(@() INV.DIAGNOSE('global_predictive', bad, cfg, o), ...
+            'sootMosaic:DIAGNOSE:NoiseModel');
+        % A count floor above every count gives the full reference weights of...
+            % ...100 counts in both passes, those of a fixed weight of 100
+        [f, ~] = small_fit(false);
+        f = fit_of(f.a, f.counts, 100*ones(numel(f.counts), 1));
+        floored = cfg;
+        floored.variance.floor_counts = 1e4;
+        o = struct('replicates', 20, 'seed', 4, ...
+            'reference', 'fixed_weight_reselect');
+        fixed = INV.DIAGNOSE('global_predictive', f, floored, o);
+        o.reference = 'full';
+        full = INV.DIAGNOSE('global_predictive', f, floored, o);
+        near(full.reference, fixed.reference, 1e-9*max(fixed.reference));
+        % A floor of one count weights by the counts and changes the reference
+        one = INV.DIAGNOSE('global_predictive', f, cfg, o);
+        check(max(abs(one.reference-fixed.reference)) > ...
+            1e-3*max(fixed.reference));
+    end
+
+    function replicate_moments()
+        % Two bins of means 50 and 200 counts, within-scan variance 0.1 m^2 at...
+            % ...the scaled mean m and a common scale of variance 0.04. With...
+            % ...E[S] = 1 and E[S^2] = 1.04 the means stay 50 and 200, the...
+            % ...variances are 50 + 0.1*2500*1.04 + 2500*0.04 = 410 and...
+            % ...200 + 0.1*40000*1.04 + 40000*0.04 = 5960, the covariance is...
+            % ...50*200*0.04 = 400
+        fit = replicate_fit([50; 200]);
+        fit.extra_variance_counts2 = @(m) 0.1*m.^2;
+        fit.between_ratio2 = 0.04;
+        y = INV.DIAGNOSE('predictive_replicates', fit, cfg, ...
+            struct('replicates', 40000, 'seed', 21)).counts;
+        c = cov(y');
+        % Tolerances of about six standard errors of 40000 replicates
+        near(mean(y, 2), [50; 200], [0.6; 2]);
+        near([c(1, 1); c(2, 2)], [410; 5960], [25; 360]);
+        near(c(1, 2), 400, 50);
+        % A scale of variance 1 on 10^4 counts gives mean 10^4 and variance...
+            % ...10^4 + 10^8. The clipped scale max(1 + Z, 0) has mean...
+            % ...Phi(1) + phi(1) and variance 2 Phi(1) + phi(1) - mean^2
+        big = (1+erf(1/sqrt(2)))/2;
+        density = exp(-1/2)/sqrt(2*pi);
+        clipped_mean = big+density;
+        near(clipped_mean, 1.083315, 1e-5);
+        near(2*big+density-clipped_mean^2, 0.751088, 1e-5);
+        fit = replicate_fit(1e4);
+        fit.between_ratio2 = 1;
+        y = INV.DIAGNOSE('predictive_replicates', fit, cfg, ...
+            struct('replicates', 40000, 'seed', 22)).counts;
+        near(mean(y), 1e4, 300);
+        near(var(y), 1e8+1e4, 8e6);
+        % One bin of mean 50 over several replicates draws a row of Poisson...
+            % ...counts of mean and variance 50
+        y = INV.DIAGNOSE('predictive_replicates', replicate_fit(50), cfg, ...
+            struct('replicates', 4000, 'seed', 23)).counts;
+        check(isequal(size(y), [1, 4000]) && all(y == fix(y)));
+        near(mean(y), 50, 0.6);
+        near(var(y), 50, 6);
+    end
+
+    function forwarded_options()
+        % A run with the prior family tk1 and a narrow relative lambda grid....
+            % ...Every refit of the reference uses them, so the reference is...
+            % ...the residual sum of refits with those options of the...
+            % ...replicates of the same seed
+        [f, ~] = small_fit(false);
+        sd = sqrt(f.variance_counts2);
+        options = struct('families_1', {{'tk1'}}, ...
+            'lambda_ratio_1', logspace(-3, 1, 41));
+        b = INV.BAYESF(f.a./sd, f.counts./sd, f.grid, options);
+        f.bayes = b;
+        f.selected = b.selected_1{1};
+        o = struct('replicates', 4, 'seed', 6, ...
+            'reference', 'fixed_weight_reselect');
+        r = INV.DIAGNOSE('global_predictive', f, cfg, o);
+        y = INV.DIAGNOSE('predictive_replicates', f, cfg, o).counts;
+        expected = zeros(4, 1);
+        other = zeros(4, 1);
+        for j = 1:4
+            bj = INV.BAYESF(f.a./sd, y(:, j)./sd, f.grid, options);
+            expected(j) = sum(((y(:, j)-f.a*bj.selected_1{1}.map_cm3_inv) ...
+                ./sd).^2);
+            bd = INV.BAYESF(f.a./sd, y(:, j)./sd, f.grid, ...
+                struct('families_1', {{'tk2'}}));
+            other(j) = sum(((y(:, j)-f.a*bd.selected_1{1}.map_cm3_inv) ...
+                ./sd).^2);
+        end
+        near(r.reference, expected, 1e-9*max(expected));
+        check(max(abs(other-expected)) > 1e-6*max(expected));
+    end
+
+    function constrained_draws()
+        % One cell on the bound with unit precision and unconstrained...
+            % ...location 0. The half-normal posterior has mean sqrt(2/pi)...
+            % ...and no mass at zero, a unit Gaussian clipped at zero has...
+            % ...mean 1/sqrt(2*pi) and half of its draws at zero
+        half_normal = sqrt(2/pi);
+        clipped = 1/sqrt(2*pi);
+        near(half_normal, 0.797885, 5e-7);
+        near(clipped, 0.398942, 5e-7);
+        % The selected solution of the fit is the posterior, with the zero...
+            % ...counts, unit weight and kernel giving the rhs 0
+        fit = struct('a', 1, 'counts', 0, 'variance_counts2', 1, ...
+            'selected', struct('map_cm3_inv', 0, 'covariance_cm6_inv', 1, ...
+            'precision_cm6', 1));
+        o = struct('replicates', 2000, 'seed', 9);
+        r = INV.DIAGNOSE('draw_predictive', fit, cfg, o);
+        % The chance that the replicate deviance reaches the observed one,...
+            % ...integrated over the posterior, is 0.61687836535 for the...
+            % ...half-normal and 0.80843918268 for the clipped Gaussian. Over...
+            % ...2000 independent draws its Monte Carlo SD is at most...
+            % ...sqrt(0.617*0.383/2000) = 0.011, so 0.05 is above four SD and...
+            % ...far below the gap of 0.19
+        check(abs(r.p_value-0.61687836535) < 0.05 && ...
+            abs(r.p_value-0.80843918268) > 0.14);
+        % Monte Carlo SD of the mean of 2000 draws is 0.0135
+        check(abs(r.posterior_mean_cm3_inv-clipped) > 0.3 && ...
+            abs(r.posterior_mean_cm3_inv-half_normal) < 0.05 && ...
+            r.zero_draw_share == 0 && r.sampler_resolved && ...
+            strcmp(r.status, 'checked'));
+        % The result names its source and conditioning
+        check(strcmp(r.posterior_source, 'selected precision') && ...
+            contains(r.conditioning, 'selected lambda and prior family') && ...
+            contains(r.conditioning, 'weights fixed'));
+        % Supplied nodes need their conditioning text, which the result keeps
+        scope = 'unit test nodes, fixed weights';
+        fit.posterior = struct('precision_cm6', 1, 'rhs_cm3', 5);
+        expect(@() INV.DIAGNOSE('draw_predictive', fit, cfg, o), ...
+            'sootMosaic:DIAGNOSE:Scope');
+        fit.posterior_scope = scope;
+        % Far from the bound the draws keep the Gaussian mean of 5
+        r = INV.DIAGNOSE('draw_predictive', fit, cfg, o);
+        check(abs(r.posterior_mean_cm3_inv-5) < 0.1 && ...
+            strcmp(r.posterior_source, 'supplied nodes') && ...
+            strcmp(r.conditioning, scope));
+        % Two lambda nodes of probabilities 1/4 and 3/4 mix their means
+        fit.posterior = struct('precision_cm6', {1, 1}, 'rhs_cm3', {0, 5});
+        fit.weights_1 = [1 3];
+        r = INV.DIAGNOSE('draw_predictive', fit, cfg, o);
+        check(abs(r.posterior_mean_cm3_inv-(half_normal+3*5)/4) < 0.05);
+        % Supplied draws need their conditioning and count only when marked...
+            % ...resolved
+        given = struct('a', 1, 'counts', 0, 'variance_counts2', 1, ...
+            'draws_cm3_inv', abs(randn(1, 50)));
+        expect(@() INV.DIAGNOSE('draw_predictive', given, cfg, o), ...
+            'sootMosaic:DIAGNOSE:Scope');
+        given.posterior_scope = scope;
+        r = INV.DIAGNOSE('draw_predictive', given, cfg, o);
+        check(strcmp(r.status, 'unresolved') && r.flag && ~r.sampler_resolved);
+        given.draws_resolved_1 = true;
+        r = INV.DIAGNOSE('draw_predictive', given, cfg, o);
+        check(strcmp(r.status, 'checked') && r.replicates == 50 && ...
+            strcmp(r.posterior_source, 'supplied draws') && ...
+            strcmp(r.conditioning, scope));
+        given.draws_cm3_inv(1) = -1;
+        expect(@() INV.DIAGNOSE('draw_predictive', given, cfg, o), ...
+            'sootMosaic:DIAGNOSE:Draws');
+        % The draw check compares Poisson deviances only
+        noisy = fit;
+        noisy.extra_variance_counts2 = @(m) m;
+        expect(@() INV.DIAGNOSE('draw_predictive', noisy, cfg, o), ...
+            'sootMosaic:DIAGNOSE:NoiseModel');
     end
 
     function crosscheck()
@@ -325,7 +537,69 @@ end
     end
 
     function profiles()
-        % Profile of 100 on 100 bins, with 5 bins at 140
+        % Profile of 10^4 counts in each of 100 bins, one Poisson SD is 100...
+            % ...counts
+        n = 100;
+        volume = ones(n, 1);
+        profile = 1e4*ones(n, 1);
+        % Exact chance that a bin leaves the band of one SD, one minus the...
+            % ...Poisson mass of 9900 to 10100 counts summed in log form
+        j = (9900:10100)';
+        p = 1-sum(exp(-1e4+j*log(1e4)-gammaln(j+1)));
+        % Normal value 2(1-Phi(1)) = 0.31731, the exact value within the...
+            % ...continuity correction
+        near(erfc(1/sqrt(2)), 0.317311, 5e-7);
+        check(abs(p-0.31731) < 0.005);
+        % Binomial mass of the departing count, expected 31.7 with SD 4.65
+        hits = (0:n)';
+        pmf = exp(gammaln(n+1)-gammaln(hits+1)-gammaln(n-hits+1)+ ...
+            hits*log(p)+(n-hits)*log1p(-p));
+        near(n*p, 31.7, 0.5);
+        near(sqrt(n*p*(1-p)), 4.65, 0.05);
+        % A limit of 5 departing bins in 100 flags almost every scan
+        check(1-sum(pmf(1:6)) > 1-1e-10);
+        % Scans with a given number of bins at 1.5 SD, the others on the profile
+        scan = @(count) struct('concentration_cm3_inv', ...
+            [(1e4+150)*ones(count, 1); 1e4*ones(n-count, 1)], ...
+            'profile_cm3_inv', profile, 'sample_volume_cm3', volume);
+        % The expected 32 departing bins are not flagged, the tail of the...
+            % ...count is the binomial tail
+        r = INV.DIAGNOSE('scan_profile_departure', scan(32), cfg);
+        near(r.share, 0.32, 1e-15);
+        near(r.expected_share, p, 1e-9);
+        near(r.p_value, sum(pmf(33:end)), 1e-9);
+        check(~r.flag && r.departing_bins == 32);
+        % Under Poisson noise the scan is flagged with a chance of at most 0.05
+        flagged = false(n+1, 1);
+        for count = 0:n
+            flagged(count+1) = INV.DIAGNOSE('scan_profile_departure', ...
+                scan(count), cfg).flag;
+        end
+        rate = sum(pmf(flagged));
+        check(rate <= 0.05 && rate > 0.01);
+        % 45 departing bins lie far above the noise and are flagged
+        check(flagged(46) && ~flagged(33));
+        % A low profile of 0.5 counts uses the floor of one count, a bin...
+            % ...departs at 2 counts or more
+        r = INV.DIAGNOSE('scan_profile_departure', struct( ...
+            'concentration_cm3_inv', zeros(n, 1), 'profile_cm3_inv', ...
+            0.5*ones(n, 1), 'sample_volume_cm3', volume), cfg);
+        near(r.expected_share, 1-1.5*exp(-0.5), 1e-12);
+        check(~r.flag && r.departing_bins == 0);
+        % Means of 0.5 and 2 counts with both bins departing. The chances...
+            % ...p1 = 1 - 1.5 exp(-0.5) (2 counts or more) and p2 = exp(-2) +...
+            % ...1 - exp(-2)(1 + 2 + 2 + 4/3) (0 or at least 4 counts) give a...
+            % ...tail p1 p2, not the square of their mean
+        p1 = 1-1.5*exp(-0.5);
+        p2 = exp(-2)+1-exp(-2)*(1+2+2+4/3);
+        near(p1*p2, 0.02509582216, 1e-11);
+        near(((p1+p2)/2)^2, 0.03393255653, 1e-11);
+        r = INV.DIAGNOSE('scan_profile_departure', struct( ...
+            'concentration_cm3_inv', [2; 0], 'profile_cm3_inv', [0.5; 2], ...
+            'sample_volume_cm3', [1; 1]), cfg);
+        near(r.p_value, p1*p2, 1e-12);
+        check(r.departing_bins == 2 && r.flag);
+        % Five and six of 100 bins at 4 SD lie within the Poisson noise
         volume = ones(100, 1);
         profile = 100*ones(100, 1);
         c = profile;
@@ -335,13 +609,12 @@ end
             'sample_volume_cm3', volume), cfg);
         near(r.share, 0.05, 1e-15);
         check(~r.flag);
-        % A sixth departing bin lifts the share above the limit
         c(6) = 140;
         r = INV.DIAGNOSE('scan_profile_departure', struct( ...
             'concentration_cm3_inv', c, 'profile_cm3_inv', profile, ...
             'sample_volume_cm3', volume), cfg);
         near(r.share, 0.06, 1e-15);
-        check(r.flag);
+        check(~r.flag);
     end
 
     function all_checks()
@@ -451,6 +724,19 @@ end
         fit = struct('a', a, 'counts', y, 'variance_counts2', sd.^2, ...
             'bayes', bayes, 'selected', bayes.selected_1{1}, 'grid', n);
     end
+
+    function fit = fit_of(a, y, sd)
+        % Inversion of the counts y with the weight SD sd and one prior family
+        n = size(a, 2);
+        bayes = INV.BAYESF(a./sd, y./sd, n, struct('families_1', {{'tk2'}}));
+        fit = struct('a', a, 'counts', y, 'variance_counts2', sd.^2, ...
+            'bayes', bayes, 'selected', bayes.selected_1{1}, 'grid', n);
+    end
+end
+
+function fit = replicate_fit(mu)
+% Fit of one cell per bin whose fitted mean counts are mu
+fit = struct('a', eye(numel(mu)), 'selected', struct('map_cm3_inv', mu(:)));
 end
 
 function cfg = configuration()
