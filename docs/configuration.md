@@ -37,6 +37,8 @@ Task examples and `UTILS.LOAD_MAIN_*_CONFIG` define the task settings.
 
 `config/profiles/DEFAULTS.md` gives the reasoning and sources for profile defaults.
 `config/main_inv/DEFAULTS.md` does the same for inversion defaults.
+A `main_inv.keys.json` row with status `retired` names a key that is no longer read. A
+configuration that sets it, even to null, is refused with the key in `replaced_by`.
 Published charge-model coefficients are in `config/instruments/charging.json`.
 
 The [setup guide](getting_started.md#configuration-selection) lists environment

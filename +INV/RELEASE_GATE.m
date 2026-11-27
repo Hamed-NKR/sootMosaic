@@ -36,7 +36,11 @@ function out = RELEASE_GATE(action, varargin)
 %         ...sootMosaic:RELEASE_GATE:Hash
 %     'evaluate', results, settings, manifest: Decisions of every case and...
 %         ...row from their counts, never from stored flags. Expected...
-%         ...withholding comes from the manifest, none without it
+%         ...withholding comes from the manifest, none without it. The kind...
+%         ...and product of a statistic listed in the manifest and the...
+%         ...release_draws it declares for a rule row replace the stored...
+%         ...ones. Counts that are not finite whole numbers fail or leave a...
+%         ...rule incomplete
 %     'record', results, cfg, root, mode: Gate record. cfg is the...
 %         ...procedure configuration as supplied, before the synthetic...
 %         ...overrides of the suite
@@ -44,7 +48,9 @@ function out = RELEASE_GATE(action, varargin)
 %         ...Release decision. manifest lists the required rows, cases,...
 %         ...statistics and expected withholding of the catalog at the...
 %         ...full level. Without it nothing is releasable. INV.DIAGNOSE...
-%         ...release builds it from the installed catalog
+%         ...release builds it from the installed catalog. A stored kind or...
+%         ...product that differs from the manifest, or a rule row whose...
+%         ...release_draws the manifest does not declare, blocks the release
 %     settings: Optional scalar structure with first_stage_draws,...
 %         ...confirmation_draws, first_stage_pass_count,...
 %         ...combined_pass_count, pooled_min, pooled_max,...
@@ -381,12 +387,14 @@ end
 function out = evaluate(results, s, manifest)
 % Decisions from counts. results.cases holds one entry per statistic...
 %     ...of a case, results.rules one entry per rule row, results.pending...
-%     ...the rows whose code is not built. The expected withholding of each...
-%     ...statistic is read from the manifest, never from the results
+%     ...the rows whose code is not built. The expected withholding, the...
+%     ...kind and the product of each statistic and the release draws of...
+%     ...each rule row are read from the manifest when it lists them, never...
+%     ...from the results
 s = default_settings(s);
 if nargin < 3, manifest = []; end
 % Judging each case from its counts and its withholding reasons
-cases = results.cases;
+cases = catalog_cases(results.cases, manifest);
 merged = struct('row', {}, 'validation', {}, 'pass', {}, ...
     'coverage', {}, 'decision', {});
 if isstruct(cases) && ~isempty(cases)
@@ -443,10 +451,12 @@ for k = 1:numel(row_keys)
         {'passed', 'withheld'})), 'case_pass', all([members.pass]), ...
         'validation', validation, 'evaluated_cases', numel(scored)); %#ok<AGROW>
 end
-% Rules decided from their stored outcome and draws, pending rows passed on
+% Rules judged from their stored outcome and draws against the release...
+%     ...draws of the manifest, pending rows passed on
 rules = results.rules;
 for k = 1:numel(rules)
-    rules(k).validation = judge_rule(rules(k));
+    rules(k).validation = judge_rule(rules(k), ...
+        rule_minimum(rules(k), manifest));
 end
 out = struct('cases', merged, 'rows', rows, 'rules', rules, ...
     'pending', results.pending);
@@ -465,7 +475,15 @@ budget = s.withholding_draw_factor*s.first_stage_draws;
 used = NaN;
 if isfield(c, 'draws_used') && ~isempty(c.draws_used), used = c.draws_used; end
 needs = c.n1 == s.first_stage_draws && c.x1 < s.first_stage_pass_count;
-if c.n1 > s.first_stage_draws
+% A confirmation stage counts when its draw count is given and finite
+confirmed = ~isempty(c.n2) && all(isfinite(c.n2(:)));
+if ~whole_count(c.x1) || ~whole_count(c.n1) || c.x1 > c.n1 || ...
+        (confirmed && (~whole_count(c.x2) || ~whole_count(c.n2) || ...
+        c.x2 > c.n2))
+    % Counts that are not whole numbers within their draws
+    d.validation = 'failed';
+    d.decision = 'counts are not whole numbers within their draws';
+elseif c.n1 > s.first_stage_draws
     % More scored draws than the rule allows
     d.validation = 'failed';
     d.decision = 'draw count differs';
@@ -518,17 +536,104 @@ k = find(strcmp({manifest.cases.row}, c.row) & ...
 if ~isempty(k), list = text_list(manifest.cases(k), 'expected_withholding'); end
 end
 
-function v = judge_rule(r)
-% Validation of a rule row from its stored outcome and draw counts
+function v = judge_rule(r, minimum)
+% Validation of a rule row from its stored outcome and draw count against...
+%     ...the minimum draws. A count that is not a finite whole number is...
+%     ...incomplete
 if isfield(r, 'incomplete') && ~isempty(r.incomplete) && r.incomplete
     v = 'incomplete';
 elseif ~r.executed || ~r.pass
     v = 'failed';
-elseif isfield(r, 'draws') && ~isempty(r.draws) && r.draws < r.release_draws
+elseif ~isfield(r, 'draws') || ~whole_count(r.draws) || ...
+        ~whole_count(minimum) || minimum < 1 || r.draws < minimum
     v = 'incomplete';
 else
     v = 'passed';
 end
+end
+
+function n = rule_minimum(r, manifest)
+% Release draws of a rule row, those the manifest declares for the row and...
+%     ...the stored ones only when the manifest declares none
+n = declared_draws(manifest, r.row);
+if isempty(n)
+    n = NaN;
+    if isfield(r, 'release_draws'), n = r.release_draws; end
+end
+end
+
+function n = declared_draws(manifest, row)
+% Release draws that the manifest declares for a rule row, empty when it...
+%     ...declares none
+n = [];
+if ~isstruct(manifest) || ~isfield(manifest, 'rules') || ...
+        isempty(manifest.rules) || ~isfield(manifest.rules, 'release_draws')
+    return;
+end
+k = find(strcmp({manifest.rules.row}, row), 1);
+if ~isempty(k) && whole_count(manifest.rules(k).release_draws) && ...
+        manifest.rules(k).release_draws >= 1
+    n = manifest.rules(k).release_draws;
+end
+end
+
+function [rules, reasons] = catalog_rules(rules, manifest, product)
+% Rule rows with the product that the manifest lists for them, a reason...
+%     ...for every stored product that differs and one for every rule row...
+%     ...of the product whose release draws the manifest does not declare
+reasons = {};
+if ~isstruct(manifest) || ~isfield(manifest, 'rules') || ...
+        isempty(manifest.rules)
+    return;
+end
+listed = {manifest.rules.row};
+for k = 1:numel(rules)
+    j = find(strcmp(listed, rules(k).row), 1);
+    if isempty(j), continue; end
+    if ~isequal(rules(k).product, manifest.rules(j).product)
+        reasons{end+1} = ['rule product differs from the catalog: ' ...
+            rules(k).row]; %#ok<AGROW>
+    end
+    rules(k).product = manifest.rules(j).product;
+end
+for j = 1:numel(listed)
+    if applies(manifest.rules(j).product, product) && ...
+            isempty(declared_draws(manifest, listed{j}))
+        reasons{end+1} = ['release draws not declared by the catalog: ' ...
+            listed{j}]; %#ok<AGROW>
+    end
+end
+end
+
+function [cases, reasons] = catalog_cases(cases, manifest)
+% Statistics with the kind and the product that the manifest lists for...
+%     ...them, and a reason for every stored kind or product that differs
+reasons = {};
+if isempty(cases) || ~isstruct(cases) || ~isstruct(manifest) || ...
+        ~isfield(manifest, 'cases') || isempty(manifest.cases)
+    return;
+end
+key = @(c) [c.row '/' c.case_key '/' c.statistic];
+listed = arrayfun(key, manifest.cases, 'UniformOutput', false);
+for k = 1:numel(cases)
+    j = find(strcmp(listed, key(cases(k))), 1);
+    if isempty(j), continue; end
+    for name = {'kind', 'product'}
+        if ~isfield(manifest.cases, name{1}), continue; end
+        given = manifest.cases(j).(name{1});
+        if ~isfield(cases, name{1}) || ~isequal(cases(k).(name{1}), given)
+            reasons{end+1} = ['case ' name{1} ' differs from the catalog: ' ...
+                key(cases(k))]; %#ok<AGROW>
+        end
+        cases(k).(name{1}) = given;
+    end
+end
+end
+
+function tf = whole_count(x)
+% True for a finite nonnegative whole number
+tf = isnumeric(x) && isreal(x) && isscalar(x) && isfinite(x) && ...
+    x >= 0 && x == fix(x);
 end
 
 function list = text_list(s, name)
@@ -893,6 +998,12 @@ else
     cases = list_of(results, 'cases');
     rules = list_of(results, 'rules');
     pending_rows = list_of(results, 'pending');
+    % Kind and product of every statistic and rule row come from the...
+        % ...manifest, and stored values that differ block the release
+    [cases, differ] = catalog_cases(cases, manifest);
+    reasons = [reasons, differ];
+    [rules, differ] = catalog_rules(rules, manifest, product);
+    reasons = [reasons, differ];
     if ~isempty(cases)
         cases = cases(arrayfun(@(c) applies(c.product, product), cases));
     end

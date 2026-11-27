@@ -3,7 +3,10 @@ function out = DIAGNOSE(check, input, cfg, opts)
 % ----------------------------------------------------------------------- %
 %
 % Inputs:
-%     check: Name of a diagnostic, 'all' or 'release'. Names are...
+%     check: Name of a diagnostic, 'all', 'release' or...
+%         ...'predictive_replicates', which returns the replicate counts of...
+%         ...the global predictive reference of a fit without refitting...
+%         ...them, for inspection. Names are...
 %         ...lambda_grid_edge, lambda_width, global_predictive,...
 %         ...residual_structure, draw_predictive, lambda_crosscheck,...
 %         ...family_sensitivity, grid_sensitivity, active_bound_share,...
@@ -14,9 +17,14 @@ function out = DIAGNOSE(check, input, cfg, opts)
 %     input: Structure holding the quantities of that diagnostic. For...
 %         ...'all' a structure whose field names are diagnostic names. For...
 %         ...'release' the run record with a gate_record field, a record...
-%         ...structure or the path of a MAT file holding one
-%     cfg: Resolved +INV configuration. Only cfg.diagnostics, cfg.checks...
-%         ...and, for 'release', the gate and digest sections are read
+%         ...structure or the path of a MAT file holding one. A fit of the...
+%         ...predictive checks may carry its noise model...
+%         ...(extra_variance_counts2, between_ratio2) and its posterior...
+%         ...draws or nodes with their posterior_scope, described at...
+%         ...noise_model and posterior_draws
+%     cfg: Resolved +INV configuration. Only cfg.diagnostics, cfg.checks,...
+%         ...cfg.variance.floor_counts and, for 'release', the gate and...
+%         ...digest sections are read
 %     opts: Optional structure. seed and replicates for the simulated...
 %         ...references, root, product and manifest for 'release'. The...
 %         ...manifest of required results is always that of the installed...
@@ -33,7 +41,10 @@ function out = DIAGNOSE(check, input, cfg, opts)
 %     ...predictive checks. Gelman et al. (2013, Sects. 11.4 and 11.5),...
 %     ...split R-hat. Wald and Wolfowitz (1940), runs test. Sipkens et al....
 %     (2020, part II, Eq. 26 caveat), active bound share. Golub et al....
-%     (1979), Hansen (2000) and Groetsch (1984) through LAMBDA_XCHECK.
+%     (1979), Hansen (2000) and Groetsch (1984) through LAMBDA_XCHECK....
+%     ...Bardsley and Fox (2012) through TGIBBS, nonnegative posterior...
+%     ...draws. Sipkens et al. (2023, Eqs. 5 and 6), repeat noise terms....
+%     ...Marsaglia and Tsang (2000), gamma draws of the common scale.
 % Reimplementation from the published methods. Thresholds are the...
 %     ...project defaults of config/main_inv/DEFAULTS.md, section 13.
 
@@ -50,6 +61,8 @@ switch check
         out = run_all(input, cfg, opts);
     case 'release'
         out = release(input, cfg, opts);
+    case 'predictive_replicates'
+        out = predictive_replicates(input, cfg, opts);
     % Diagnostics of the scale posterior
     case 'lambda_grid_edge', out = lambda_grid_edge(input);
     case 'lambda_width', out = lambda_width(input, cfg);
@@ -203,11 +216,16 @@ out.limit_decades = limit;
 end
 
 function out = global_predictive(fit, cfg, opts)
-% Weighted residual sum of the fit against a simulated reference
+% Weighted residual sum of the fit against a simulated reference. The...
+%     ...replicates follow the noise model of the fit, see replicate_counts....
+%     ...Refits use the options of the run and its weighting rule with the...
+%     ...count floor variance.floor_counts. The reference is conditional on...
+%     ...the fitted mean and the declared noise model
 d = cfg.diagnostics;
 n_rep = option(opts, 'replicates', d.predictive_replicates);
 mode = option(opts, 'reference', d.predictive_reference);
 level = d.predictive_level;
+floor_counts = cfg.variance.floor_counts;
 % Seeding the generator for the replicates and restoring it afterwards
 saved = rng;
 restore = onCleanup(@() rng(saved));
@@ -217,27 +235,31 @@ sd = sqrt(fit.variance_counts2(:));
 x = fit.selected.map_cm3_inv;
 mu = max(fit.a*x, 0);
 observed = sum(((fit.counts(:)-mu)./sd).^2);
-% One simulated set of Poisson counts per replicate at the fitted mean
-y = poisson_matrix(repmat(mu, 1, n_rep));
+% One simulated set of counts per replicate from the noise model of the fit
+[extra, between] = noise_model(fit);
+y = replicate_counts(mu, n_rep, extra, between);
 reference = zeros(n_rep, 1);
-families = fit.bayes.families_1;
+% Options of the run for every refit, the stored factorization only with...
+%     ...the weights of the run
+fixed = run_options(fit);
+fixed.factorization_1 = fit.bayes.factorization_1;
+free = run_options(fit);
+free.factorization_1 = [];
 % Residual sum of squares of each simulated set after the refit
 for r = 1:n_rep
     if strcmp(mode, 'fixed_weight_reselect')
         % Refit with the weights of the run and the stored factorization
-        b = INV.BAYESF(fit.a./sd, y(:, r)./sd, fit.grid, ...
-            struct('families_1', {families}, ...
-            'factorization_1', fit.bayes.factorization_1));
+        b = INV.BAYESF(fit.a./sd, y(:, r)./sd, fit.grid, fixed);
         xr = b.selected_1{1}.map_cm3_inv;
         reference(r) = sum(((y(:, r)-fit.a*xr)./sd).^2);
     elseif strcmp(mode, 'full')
-        % Weights from the replicate counts, then from the first fit (counts)
-        s1 = sqrt(max(y(:, r), 1));
-        b = INV.BAYESF(fit.a./s1, y(:, r)./s1, fit.grid, ...
-            struct('families_1', {families}));
-        s2 = sqrt(max(fit.a*b.selected_1{1}.map_cm3_inv, 1));
-        b = INV.BAYESF(fit.a./s2, y(:, r)./s2, fit.grid, ...
-            struct('families_1', {families}));
+        % Weights from the replicate counts, then from the first fit, each...
+            % ...the floored Poisson variance plus the within-scan terms
+        s1 = weight_sd(y(:, r), floor_counts, extra);
+        b = INV.BAYESF(fit.a./s1, y(:, r)./s1, fit.grid, free);
+        s2 = weight_sd(fit.a*b.selected_1{1}.map_cm3_inv, floor_counts, ...
+            extra);
+        b = INV.BAYESF(fit.a./s2, y(:, r)./s2, fit.grid, free);
         % Residual sum of squares of the second fit with its own weights
         reference(r) = sum(((y(:, r)- ...
             fit.a*b.selected_1{1}.map_cm3_inv)./s2).^2);
@@ -258,6 +280,29 @@ out.quantiles = q;
 out.p_value = min(1, p);
 out.replicates = n_rep;
 out.mode = mode;
+out.noise_model = 'poisson';
+if ~isempty(extra) || between > 0, out.noise_model = 'poisson_gaussian'; end
+% Conditioning of the reference
+if strcmp(mode, 'full')
+    out.conditioning = ['fitted mean and declared noise model, weights ' ...
+        're-estimated by the two-pass rule, lambda and family reselected'];
+else
+    out.conditioning = ['fitted mean and declared noise model, weights ' ...
+        'fixed at the run, lambda and family reselected'];
+end
+end
+
+function out = predictive_replicates(fit, cfg, opts)
+% Replicate counts of the global predictive reference of a fit, one column...
+%     ...per replicate, drawn as global_predictive draws them before any refit
+n_rep = option(opts, 'replicates', cfg.diagnostics.predictive_replicates);
+saved = rng;
+restore = onCleanup(@() rng(saved));
+rng(option(opts, 'seed', 1), 'twister');
+mu = max(fit.a*fit.selected.map_cm3_inv, 0);
+[extra, between] = noise_model(fit);
+out = struct('counts', replicate_counts(mu, n_rep, extra, between), ...
+    'mean_counts', mu);
 end
 
 function out = residual_structure(input, cfg)
@@ -295,31 +340,123 @@ out.alpha = alpha;
 end
 
 function out = draw_predictive(fit, cfg, opts)
-% Realized discrepancy against posterior draws (Gelman et al. 1996)
+% Realized discrepancy against posterior draws (Gelman et al. 1996). The...
+%     ...draws are those supplied with the fit or truncated Gibbs draws of...
+%     ...the nonnegative posterior, see posterior_draws. Replicates are...
+%     ...Poisson counts, so a fit with a non-Poisson noise model is refused
 d = cfg.diagnostics;
 n_draw = option(opts, 'replicates', d.predictive_replicates);
 bounds = d.predictive_p_bounds;
+seed = option(opts, 'seed', 1);
+[extra, between] = noise_model(fit);
+if ~isempty(extra) || between > 0
+    fail('NoiseModel', 'The draw check compares Poisson deviances only.');
+end
+% Posterior draws (cm^-3), their probabilities, source and conditioning
+[xs, w, resolved, source, scope] = posterior_draws(fit, n_draw, seed);
 saved = rng;
 restore = onCleanup(@() rng(saved));
-rng(option(opts, 'seed', 1), 'twister');
-% Posterior draws from the Gaussian covariance, cut at zero (cm^-3)
-x = fit.selected.map_cm3_inv(:);
-c = fit.selected.covariance_cm6_inv;
-[v, e] = eig((c+c')/2);
-root = v*diag(sqrt(max(diag(e), 0)));
-xs = max(x+root*randn(numel(x), n_draw), 0);
+rng(seed, 'twister');
 % Replicated counts and the deviance of observed and replicated counts
 mu = max(fit.a*xs, eps);
 yrep = poisson_matrix(mu);
 y = fit.counts(:);
-dev_obs = poisson_deviance(repmat(y, 1, n_draw), mu);
+dev_obs = poisson_deviance(repmat(y, 1, size(xs, 2)), mu);
 dev_rep = poisson_deviance(yrep, mu);
-p = mean(dev_rep >= dev_obs);
-out = result(p < bounds(1) || p > bounds(2), 'checked');
+p = sum(w(:)'.*(dev_rep >= dev_obs));
+if resolved
+    out = result(p < bounds(1) || p > bounds(2), 'checked');
+else
+    % Draws of an unresolved sampler give no check, flagged when the...
+        % ...policy asks for it
+    out = result(strcmp(d.sampler_unresolved_policy, 'flag'), 'unresolved');
+end
 out.p_value = p;
-% Reporting the bounds and the replicate count
+% Reporting the bounds, the replicate count and the draws used
 out.bounds = bounds;
-out.replicates = n_draw;
+out.replicates = size(xs, 2);
+out.sampler_resolved = resolved;
+out.posterior_source = source;
+out.conditioning = scope;
+out.posterior_mean_cm3_inv = xs*w(:);
+out.zero_draw_share = sum(w(:)'.*any(xs <= 0, 1));
+end
+
+function [xs, w, resolved, source, scope] = posterior_draws(fit, n_draw, seed)
+% Posterior draws of a fit (cm^-3) with their probabilities, their source...
+%     ...and their conditioning. Draws supplied as draws_cm3_inv count only...
+%     ...with draws_resolved_1 true, and draw_weights_1 gives their...
+%     ...probabilities. Otherwise each posterior node, a precision_cm6 and a...
+%     ...whitened rhs_cm3 in fit.posterior with probabilities weights_1, is...
+%     ...sampled by TGIBBS, the Gaussian restricted to nonnegative values...
+%     ...(Bardsley and Fox 2012). Supplied draws and nodes need the text...
+%     ...posterior_scope that states what they are conditional on. Without...
+%     ...nodes the selected solution and the weights of the run make one...
+%     ...node, so the draws are conditional on the selected lambda and family
+if (isfield(fit, 'draws_cm3_inv') && ~isempty(fit.draws_cm3_inv)) || ...
+        (isfield(fit, 'posterior') && ~isempty(fit.posterior))
+    scope = option(fit, 'posterior_scope', '');
+    if ~(ischar(scope) || (isstring(scope) && isscalar(scope))) || ...
+            isempty(strtrim(char(scope)))
+        fail('Scope', 'Supplied draws or nodes need their posterior_scope text.');
+    end
+    scope = char(scope);
+end
+if isfield(fit, 'draws_cm3_inv') && ~isempty(fit.draws_cm3_inv)
+    source = 'supplied draws';
+    xs = fit.draws_cm3_inv;
+    if ~isnumeric(xs) || ~isreal(xs) || ~ismatrix(xs) || ...
+            size(xs, 1) ~= size(fit.a, 2) || any(~isfinite(xs(:)) | xs(:) < 0)
+        fail('Draws', 'Supplied draws must be finite and nonnegative, one row per cell.');
+    end
+    w = probabilities(option(fit, 'draw_weights_1', ones(size(xs, 2), 1)), ...
+        size(xs, 2), 'Draws');
+    resolved = isequal(option(fit, 'draws_resolved_1', false), true);
+    return;
+end
+% Posterior nodes, by default the selected solution with the weights of the run
+if isfield(fit, 'posterior') && ~isempty(fit.posterior)
+    source = 'supplied nodes';
+    nodes = fit.posterior;
+else
+    source = 'selected precision';
+    scope = ['selected lambda and prior family, observation weights ' ...
+        'fixed at the run'];
+    sd = sqrt(fit.variance_counts2(:));
+    nodes = struct('precision_cm6', fit.selected.precision_cm6, ...
+        'rhs_cm3', (fit.a./sd)'*(fit.counts(:)./sd));
+end
+p = probabilities(option(fit, 'weights_1', ones(numel(nodes), 1)), ...
+    numel(nodes), 'Posterior');
+% Sampler convergence is judged on the deviance and the total expected counts
+statistic = @(x) [poisson_deviance(fit.counts(:), max(fit.a*x, eps)); ...
+    sum(fit.a*x)];
+blocks = cell(numel(nodes), 1);
+weights = cell(numel(nodes), 1);
+resolved = true;
+for k = 1:numel(nodes)
+    q = nodes(k).precision_cm6;
+    [draws, info] = INV.TGIBBS((q+q')/2, nodes(k).rhs_cm3(:), ...
+        struct('seed_1', mod(seed+k-1, 2^32)), statistic);
+    resolved = resolved && info.resolved_1;
+    % Draws of all chains thinned evenly to the share of the node
+    draws = reshape(draws, size(draws, 1), []);
+    pick = unique(round(linspace(1, size(draws, 2), ...
+        max(1, round(n_draw*p(k))))));
+    blocks{k} = draws(:, pick);
+    weights{k} = repmat(p(k)/numel(pick), numel(pick), 1);
+end
+xs = [blocks{:}];
+w = vertcat(weights{:});
+end
+
+function p = probabilities(p, n, id)
+% Probabilities from nonnegative weights with a positive sum, one per item
+if ~isnumeric(p) || ~isreal(p) || numel(p) ~= n || ...
+        any(~isfinite(p(:)) | p(:) < 0) || sum(p(:)) <= 0
+    fail(id, 'Weights must be nonnegative with a positive sum, one per item.');
+end
+p = p(:)/sum(p(:));
 end
 
 function out = lambda_crosscheck(input, cfg)
@@ -572,21 +709,145 @@ out.term_flags = bad;
 end
 
 function out = profile_departure(input, cfg)
-% Share of the profile that departs from the observed concentrations
+% Bins of a scan that depart from the profile of its repeat group, against...
+%     ...the number that Poisson noise alone gives. A bin departs when its...
+%     ...concentration lies more than profile_departure_sd Poisson SD from...
+%     ...the profile. The scan is flagged when the chance of at least its...
+%     ...number of departing bins, a Poisson-binomial tail from the exact...
+%     ...Poisson exceedance probability of each bin, is below...
+%     ...profile_departure_tail_probability_max. The profile is taken as...
+%     ...known and the bins as independent counts
 d = cfg.diagnostics;
 v = input.sample_volume_cm3(:);
 profile = input.profile_cm3_inv(:);
-% Poisson SD of a concentration from its sample volume (cm^-3)
-sd = sqrt(max(profile.*v, 1))./v;
-depart = abs(input.concentration_cm3_inv(:)-profile) > ...
-    d.profile_departure_sd*sd;
-share = mean(depart);
-out = result(share > d.profile_departure_share_max, 'checked');
-out.share = share;
-out.limit = d.profile_departure_share_max;
+k = d.profile_departure_sd;
+% Expected counts of each bin and their Poisson SD, at least one count
+m = profile.*v;
+s = sqrt(max(m, 1));
+% A bin departs by more than k Poisson SD of its concentration (cm^-3)
+depart = abs(input.concentration_cm3_inv(:)-profile) > k*s./v;
+% Chance that Poisson counts of mean m leave the band m -/+ k*s, the counts...
+%     ...above floor(m+k*s) and those below ceil(m-k*s)
+above = gammainc(m, floor(m+k*s)+1, 'lower');
+below = poisson_cdf(ceil(m-k*s)-1, m);
+p = min(above+below, 1);
+% Upper tail of the number of departing bins, a sum of independent...
+%     ...Bernoulli bins
+count = sum(depart);
+mass = 1;
+for j = 1:numel(p)
+    mass = conv(mass, [1-p(j); p(j)]);
+end
+tail = min(1, sum(mass(count+1:end)));
+out = result(tail < d.profile_departure_tail_probability_max, 'checked');
+% Reporting the departing share, its chance value and the expected share
+out.share = mean(depart);
+out.departing_bins = count;
+out.expected_share = mean(p);
+out.p_value = tail;
+out.limit = d.profile_departure_tail_probability_max;
+end
+
+function f = poisson_cdf(j, m)
+% Probability of at most j counts at Poisson mean m, zero below j = 0
+f = zeros(size(m));
+inside = j >= 0;
+f(inside) = gammainc(m(inside), j(inside)+1, 'upper');
 end
 
 % ---------------------------------------------------------------------- %
+function [extra, between] = noise_model(fit)
+% Noise model of a fit beyond Poisson counts. extra_variance_counts2 maps a...
+%     ...column of expected counts to the variance of the Gaussian...
+%     ...within-scan terms of each bin (counts^2), between_ratio2 is the...
+%     ...relative variance of a scale common to all bins of a scan...
+%     ...(Sipkens et al. 2023, Eqs. 5 and 6). Both are absent for Poisson...
+%     ...counts
+extra = option(fit, 'extra_variance_counts2', []);
+if ~isempty(extra) && ~isa(extra, 'function_handle')
+    fail('NoiseModel', 'extra_variance_counts2 must be a function handle.');
+end
+between = option(fit, 'between_ratio2', 0);
+if ~isnumeric(between) || ~isreal(between) || ~isscalar(between) || ...
+        ~isfinite(between) || between < 0
+    fail('NoiseModel', 'between_ratio2 must be a nonnegative scalar.');
+end
+end
+
+function v = extra_variance(extra, m)
+% Within-scan variance of the bins at expected counts m (counts^2), zero...
+%     ...for Poisson counts
+v = zeros(size(m));
+if isempty(extra), return; end
+v = extra(m);
+if ~isnumeric(v) || ~isreal(v) || ~isequal(size(v), size(m)) || ...
+        any(~isfinite(v(:)) | v(:) < 0)
+    fail('NoiseModel', 'The within-scan variance must be finite and nonnegative per bin.');
+end
+end
+
+function y = replicate_counts(mu, n_rep, extra, between)
+% Replicate counts, one column each. A scale S common to the bins of a...
+%     ...replicate, Poisson counts at the scaled mean S mu and Gaussian...
+%     ...within-scan terms of variance extra(S mu). S is gamma with shape...
+%     ...1/between and scale between, nonnegative with mean one and...
+%     ...variance between (project default, the simplest nonnegative law...
+%     ...with exactly these two moments). Bin i then has mean mu_i and...
+%     ...variance mu_i + E[extra_i(S mu)] + mu_i^2 between, and two bins...
+%     ...covary by mu_i mu_j between. Without the scale and the...
+%     ...within-scan terms the draws are the Poisson draws alone
+m = repmat(mu, 1, n_rep);
+if between > 0
+    m = m.*gamma_draw(1/between, n_rep)*between;
+end
+y = poisson_matrix(m);
+if ~isempty(extra)
+    for r = 1:n_rep
+        y(:, r) = y(:, r)+sqrt(extra_variance(extra, m(:, r))).* ...
+            randn(numel(mu), 1);
+    end
+end
+end
+
+function g = gamma_draw(shape, n)
+% Row of n unit-scale gamma draws of the given shape, Marsaglia and Tsang...
+%     ...(2000), with the draw of shape + 1 times U^(1/shape) below shape 1
+boost = shape < 1;
+a = shape+boost;
+d = a-1/3;
+c = 1/sqrt(9*d);
+g = zeros(1, n);
+for j = 1:n
+    while true
+        z = randn;
+        v = (1+c*z)^3;
+        if v <= 0, continue; end
+        % Squeeze and full acceptance tests of the transformed normal draw
+        u = rand;
+        if u < 1-0.0331*z^4 || log(u) < z^2/2+d*(1-v+log(v))
+            g(j) = d*v;
+            break;
+        end
+    end
+end
+if boost, g = g.*rand(1, n).^(1/shape); end
+end
+
+function s = weight_sd(m, floor_counts, extra)
+% Weight SD of the two-pass rule, the Poisson variance of the counts or...
+%     ...fitted counts m above the count floor plus the within-scan terms
+s = sqrt(max(m, floor_counts)+extra_variance(extra, max(m, 0)));
+end
+
+function o = run_options(fit)
+% BAYESF options of the run, or its prior families when none are stored
+if isfield(fit.bayes, 'options_1') && isstruct(fit.bayes.options_1)
+    o = fit.bayes.options_1;
+else
+    o = struct('families_1', {fit.bayes.families_1});
+end
+end
+
 function r = split_rhat(chains)
 % Split R-hat, Gelman et al. (2013, Sect. 11.4)
 n = floor(size(chains, 1)/2);
@@ -636,9 +897,10 @@ if any(small(:))
     end
     y(small) = k;
 end
-big = find(mu >= 10)';
-% Transformed rejection for the larger means
-for i = big
+big = find(mu >= 10);
+% Transformed rejection for the larger means, one element at a time for a...
+%     ...mean of any shape
+for i = big(:)'
     y(i) = ptrs(mu(i));
 end
 end

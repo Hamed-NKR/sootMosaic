@@ -170,30 +170,14 @@ elseif strcmp(route, 'A')
     flow = positive(cfg.scan.counting_flow_lpm, 'recorded counting flow');
     r = cfg.reading(strcmp({cfg.reading.path}, 'scan.counting_flow_lpm'));
     obs.counting_flow_source = r.source;
-    live_s = repmat(dt, size(counts));
     obs.dead_time = scan.dead_time;
-    obs.provisional = true;
-    unit = 'unknown';
-    if isfield(cfg.observation, 'dead_time_unit')
-        unit = cfg.observation.dead_time_unit;
-    end
-    if strcmp(unit, 'microsecond')
-        % Live time is the bin time less the recorded dead time (s)
-        d = scan.dead_time.values(:);
-        if numel(d) ~= numel(counts) || any(~isfinite(d) | d < 0)
-            fail('DeadTime', 'Require one nonnegative dead time per bin.');
-        end
-        if any(d*1e-6 >= dt)
-            fail('DeadTimeRange', ...
-                'A dead time at or above the bin time leaves no live time.');
-        end
-        live_s = dt - d*1e-6;
+    % Live time of each bin, shared with the range check of SELECT_SCANS (s)
+    [live_s, known] = live_exposure(scan, cfg, 'OBSERVATION');
+    obs.provisional = ~known;
+    if known
         obs.dead_time.unit = 'microsecond';
         obs.dead_time.used_in_exposure = true;
-        obs.provisional = false;
         obs.flags = obs.flags(~startsWith(obs.flags, 'Provisional exposure'));
-    elseif ~strcmp(unit, 'unknown')
-        fail('DeadTimeUnit', 'Expected unknown or microsecond.');
     end
     volume = flow * 1000/60 * live_s / factor;
     obs.values = counts;

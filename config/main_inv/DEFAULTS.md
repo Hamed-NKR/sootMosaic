@@ -502,18 +502,59 @@ noise size is not read as a mode.
 
 Further diagnostics compare the two 2D variants column by column, flagging a
 difference above `diagnostics.variant_difference_sd` times its sampling
-standard deviation. The predictive reference holds the observation weights at
-the fitted solution and reselects lambda and the prior family in every
-replicate (`diagnostics.predictive_reference`). A reference that re-estimates
-the weights as well is available as `full`. A drawn uncertainty term must move
+standard deviation.
+
+The predictive checks use the noise model and posterior of the fit.
+
+- The global reference simulates Poisson counts plus any within-scan and
+  common-scale repeat terms of the fit (Sipkens et al. 2023, Eqs. 5 and 6).
+  The common scale S is gamma with shape 1/B and scale B for a between-scan
+  variance B (project default), the simplest nonnegative law with mean one and
+  variance B. A bin of mean mu then has variance mu + E[e(S mu)] + mu^2 B for
+  within-scan variance e, and two bins covary by mu_i mu_j B. Only without the
+  scale, at the true mean and with the unfloored variance, does each
+  standardized squared residual have expectation one, and only before the
+  refit.
+- It holds the observation weights at the fitted solution and reselects lambda
+  and the prior family in every replicate with the options of the run
+  (`diagnostics.predictive_reference`). The `full` reference re-estimates the
+  weights as well, by the two-pass rule with `variance.floor_counts`.
+- The draw check samples the Gaussian posterior restricted to nonnegative
+  values by truncated Gibbs (Bardsley and Fox 2012), never by clipping draws at
+  zero. Draws are conditional on the selected lambda and family unless lambda
+  nodes with their probabilities, or validated draws, are supplied. An
+  unresolved sampler leaves the check unresolved, and a validation row counts
+  it as incomplete, never as a trial. Supplied draws and nodes carry their
+  conditioning text, and every result reports its posterior source and scope.
+- The draw check compares Poisson deviances and refuses other noise models.
+
+A drawn uncertainty term must move
 the statistic it is meant to move. The correlation between the term and the
 statistic over the outer draws is tested at
 `diagnostics.term_response_level`. Terms reported without a claim, such as an
-amplitude that the solution absorbs, are measured and never flagged. A scan
-whose fitted concentration departs from the common profile of its repeat group
-by more than `diagnostics.profile_departure_sd` Poisson standard deviations in
-more than `diagnostics.profile_departure_share_max` of its bins is reported and
-estimated alone. Up and down scans and the two routes are compared at the
+amplitude that the solution absorbs, are measured and never flagged.
+
+A bin departs from the common profile of its repeat group when its
+concentration lies more than `diagnostics.profile_departure_sd` Poisson
+standard deviations from it. Poisson noise alone moves about 31.7 percent of
+high-count bins beyond one standard deviation, so the departing share says
+little by itself. A scan is reported and estimated alone when the chance of at
+least its number of departing bins under Poisson noise, from the exact
+exceedance probability of each bin, is below
+`diagnostics.profile_departure_tail_probability_max`. This tail is
+Poisson-binomial, one exceedance probability per bin. The setting is a
+probability between 0 and 1. The default 0.05 is the five percent level of a
+one-sided test, so a scan that follows its profile under Poisson noise is
+flagged with probability at most 0.05, and the diagnostics tests check that
+bound by summing the exact null distribution. The key
+`diagnostics.profile_departure_share_max`, a share of bins, is retired. A
+configuration that sets it is refused with the name of the tail-probability
+key, and its value is never carried over. The rule treats the profile as known
+and the bins as independent counts. A fitted profile and smoothing change that
+chance, so the flag is a screen until it is calibrated under the full
+repeat-profile fit.
+
+Up and down scans and the two routes are compared at the
 interval level `diagnostics.agreement_level`. The impactor flow must lie inside
 `diagnostics.impactor_flow_range_lpm`, the stated range of the 3082 manual
 (Table 2-10), and the logged D50 must agree with Eq. B-1 within
