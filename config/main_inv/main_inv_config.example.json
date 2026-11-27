@@ -13,12 +13,19 @@
     "database": "",
     "database_reader": "sqlite",
     "csv_fallback_dir": "",
-    "record_ids": []
+    "record_ids": [],
+    "databases": [],
+    "exports_dir": "",
+    "campaign_manifest": "",
+    "campaign_ledger": "",
+    "campaign_schema": ""
   },
   "outputs": {
     "root": "",
     "source_id": "inv_effective_density",
-    "sha256_sidecar": true
+    "sha256_sidecar": true,
+    "validation_conditions": [],
+    "private_file": ""
   },
   "rng_seed": 1,
   "instruments": {
@@ -243,7 +250,7 @@
     "support_threshold": 0.001,
     "resolution_rule": "converged",
     "points_per_decade": 32,
-    "grid2d_points_per_decade": 12,
+    "grid2d_points_per_decade": 24,
     "statistic_tol_sd": 0.25,
     "sd_rel_tol": 0.1,
     "extent_step_decades": 0.15,
@@ -420,7 +427,27 @@
       "penetration"
     ],
     "draws_min": 300,
-    "interval_mc_rel_tol": 0.05
+    "interval_mc_rel_tol": 0.05,
+    "kernel_term_ranges": [
+      {
+        "field": "aac_width_scale_1",
+        "level": "campaign",
+        "distribution": "uniform",
+        "parameters": [
+          0.872,
+          1.174
+        ]
+      },
+      {
+        "field": "tau_s_s",
+        "level": "campaign",
+        "distribution": "uniform",
+        "parameters": [
+          0.233,
+          0.39
+        ]
+      }
+    ]
   },
   "diagnostics": {
     "lambda_width_max_decades": 0.5,
@@ -463,18 +490,7 @@
     "pooled_min": 0.9,
     "pooled_max": 0.99,
     "wilson_upper_min": 0.95,
-    "dependency_files": [
-      "+INV/*.m",
-      "+INV/private/*.m",
-      "+INV/@Grid/*.m",
-      "+INV/@PartialGrid/*.m",
-      "+UTILS/LOAD_DATASET_SOURCE.m",
-      "+UTILS/LOAD_VALIDATION_SOURCE.m",
-      "+UTILS/RUN_MAIN_VALIDATION.m",
-      "config/main_inv/main_inv.keys.json",
-      "config/main_inv/main_inv_config.example.json",
-      "config/instruments/*.json"
-    ],
+    "dependency_files": [],
     "configuration_sections": [
       "grid",
       "inversion",
@@ -501,6 +517,53 @@
       "scan_response",
       "penetration"
     ]
+  },
+  "tandem": {
+    "row_group_bins": 5,
+    "row_block_bins": 1000,
+    "primary_variant": "indirect_2d",
+    "variants": [
+      "indirect_2d",
+      "direct_2d"
+    ],
+    "setpoint_shift_rel_sd": 0.5,
+    "sweep_gap_max_min": 30,
+    "expected_run_count": null,
+    "grid_check": true,
+    "grid_refine_max": 1,
+    "sensitivity_rows": [
+      "tau_s_upper",
+      "charge_models",
+      "impactor_cases",
+      "unweighted",
+      "prior_family"
+    ],
+    "ridge": {
+      "window_decades": 0.1667,
+      "edge_decades_min": 0.1667,
+      "comparison_dm_nm": []
+    },
+    "power_law": {
+      "reference_dm_nm": 300
+    },
+    "direct": {
+      "points_per_decade": 24,
+      "prior_families": [
+        "tk1",
+        "tk2"
+      ]
+    },
+    "paired": {
+      "replicates": 200
+    },
+    "route_b_gate": {
+      "null_level": 0.995,
+      "null_realizations": 2000,
+      "paired_replicates": 200
+    }
+  },
+  "run": {
+    "checkpoint": true
   },
   "exclusion": {
     "invalid_record": true,

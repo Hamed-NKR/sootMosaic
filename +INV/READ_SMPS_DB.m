@@ -385,8 +385,10 @@ for n = 1:numel(names)
         if strcmp(kind, 'blob')
             values{j, n} = uint8([]);
         elseif is_text(n)
-            if is_null, values{j, n} = '';
-            else, values{j, n} = char(string(rows{j, 3*n-2}));
+            % An empty text comes back as a missing value, like a null
+            text = string(rows{j, 3*n-2});
+            if is_null || ismissing(text), values{j, n} = '';
+            else, values{j, n} = char(text);
             end
         elseif is_null || ~any(strcmp(kind, {'integer', 'real'}))
             values{j, n} = NaN;

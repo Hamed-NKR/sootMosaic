@@ -25,6 +25,10 @@ function result = BAYESF(a, b, grid, opts)
 %         ...depends on the kernel and the prior only, so it serves any new...
 %         ...column observation with fixed weights. A kernel that differs...
 %         ...from the factored one is refused
+%     BAYESF('quantiles', curve, levels) returns log10 lambda of one...
+%         ...element of curves_1 at the probability levels, inverting its...
+%         ...piecewise-linear posterior density cell by cell within its...
+%         ...nodes, the rule of log10_lambda_quantiles_1
 % Outputs:
 %     result: Curves per scan/family/length, normalized lambda and length...
 %         ...probabilities, integrated and pooled family scores, selected...
@@ -51,10 +55,20 @@ function result = BAYESF(a, b, grid, opts)
 %     ...quiet cross-check calls. No dialogs or data-based stage-two prior.
 % Modified 21 Nov 2026: reusable factorization for fixed weights, checked by...
 %     ...a digest of the complete kernel and prior.
+% Modified 25 Nov 2026: the quantile inversion of the quadrature serves any...
+%     ...probability levels of a curve through the action quantiles.
 % Evidence is conditional on estimated weights and their reference scale.
 % Conditional probabilities at each length multiply length_probability_1...
 %     ...before POST_MIX; selected_1 is a point diagnostic, not that mixture.
 
+if ischar(a) || isstring(a)
+    % Quantiles of one evidence curve
+    if ~strcmp(char(a), 'quantiles') || nargin < 3
+        fail('Action', 'The only action is quantiles, with a curve and levels.');
+    end
+    result = curve_quantiles(b, grid);
+    return
+end
 if nargin < 3 || isempty(grid)
     if iscell(a)
         grid = cellfun(@(v) size(v, 2), a, 'UniformOutput', false);
@@ -291,13 +305,20 @@ p = mass/sum(mass);
 integral = max(e)+log(sum(mass))-log(z(end)-z(1));
 center = sum(p.*z);
 width = sqrt(sum(p.*(z-center).^2));
-% Inverting the piecewise-linear density within each integration cell
+q = inverse_cdf(z, scaled, [0.025, 0.975]);
+moments = [center, width, q];
+end
+
+function q = inverse_cdf(z, scaled, levels)
+% Inverting the piecewise-linear density within each integration cell, a...
+    % ...quadratic root per cell, so every level stays inside the nodes
+dz = diff(z);
 segments = dz.*(scaled(1:end-1)+scaled(2:end))/2;
 cdf = [0; cumsum(segments)]/sum(segments);
-q = zeros(1, 2);
-levels = [0.025, 0.975];
-for k = 1:2
+q = zeros(1, numel(levels));
+for k = 1:numel(levels)
     j = find(cdf(2:end) >= levels(k), 1);
+    if isempty(j), j = numel(dz); end
     target = (levels(k)-cdf(j))*sum(segments)/dz(j);
     v = scaled(j);
     slope = scaled(j+1)-v;
@@ -305,7 +326,26 @@ for k = 1:2
     if v+root > 0, fraction = 2*target/(v+root); else, fraction = 0; end
     q(k) = z(j)+dz(j)*min(1, max(0, fraction));
 end
-moments = [center, width, q];
+end
+
+function q = curve_quantiles(c, levels)
+% log10 lambda of one evidence curve at the given probability levels, by...
+    % ...the inversion of the quadrature, without extrapolation
+if ~isstruct(c) || ~isscalar(c) || ...
+        ~all(isfield(c, {'log10_lambda_1', 'log_evidence_1'}))
+    fail('Input', 'Require one curve with log10_lambda_1 and log_evidence_1.');
+end
+z = double(c.log10_lambda_1(:));
+e = double(c.log_evidence_1(:));
+if numel(z) < 2 || numel(e) ~= numel(z) || any(~isfinite([z; e])) || ...
+        any(diff(z) <= 0)
+    fail('Input', 'Require increasing finite nodes with finite evidence.');
+end
+if ~isnumeric(levels) || isempty(levels) || any(~isfinite(levels(:))) || ...
+        any(levels(:) < 0 | levels(:) > 1)
+    fail('Input', 'Require probability levels within zero and one.');
+end
+q = inverse_cdf(z, exp(e-max(e)), levels(:)');
 end
 
 function l = prior(family, length_decades, grid, n)
