@@ -284,6 +284,41 @@ posterior covariance are those of the unconstrained Gaussian (Sipkens et al.
 2020, part II, Eq. 26). One stage is used, and the two-stage operator of
 Huckle and Sedlacek (2012) and Petters (2021) is a cross-check only.
 
+A nonnegative solve (`INV.LSQ`) is admitted by one of two tests.
+
+- Relative gradient. The magnitude of the largest projected-gradient
+  component of a'(a x - b) over max(1, ||a'b||_inf), and the largest
+  negative entry of x over max(1, ||x||_inf), must not exceed 1e-8.
+  `info.optimality_1` reports this value. A retry with the active-set
+  solver follows a first refusal.
+- Columnwise KKT. It is tried only after the retry also fails the relative
+  gradient test, so every solve the first test admits keeps its result.
+  The result must have no negative entry. Each free coordinate (x_j > 0)
+  needs |g_j| <= T_j and each coordinate on the bound needs g_j >= -T_j,
+  the KKT conditions of Boyd and Vandenberghe (2004, Sec. 5.5.3). The
+  allowance is T_j = eta c_j (R + (1 + eta) D) + e_g,j, with c_j the norm of
+  column j, R a bound on the residual norm, D the sum of c_k x_k over the
+  free columns plus ||b|| and e_g a bound on the rounding of the computed
+  gradient (Higham 2002, Lemma 3.1). The solve term has the form of a
+  columnwise backward error eta on the p free columns (Higham 2002,
+  Thm. 20.3). With no free coordinate eta = 0, otherwise eta = gamma_10,
+  with gamma_k = k u/(1 - k u) and u = 2^-53.
+
+eta = gamma_10 is a project default accuracy policy, not a bound on the
+backward error a particular solver can leave. Worst-case bounds grow with
+the dimensions, as gamma(c m p) for an unstated constant c, and at the
+column norms of whitened kernels with prior rows such an allowance admits
+half or double the solution. The policy of 10 unit roundoffs per free column
+refuses those. Where a bound product would underflow before it meets a
+large factor, the KKT test refuses.
+
+The principal allowance terms transform consistently under equivalent
+scaling. Floating-point verdicts can differ near the acceptance boundary or
+arithmetic range limits, and unsafe evaluation refuses the extension. A
+result admitted by the second test is an approximate KKT point. It does not
+certify the accuracy of every coordinate, which along weak directions of an
+ill-conditioned kernel can be much worse than the gradient suggests.
+
 Lambda follows the evidence of Sipkens et al. (2020, part II, Eqs. 29-34),
 marginalized under a log-uniform hyperprior, the scale-invariant choice for
 a scale parameter. The support spans 11 decades, 1e-8 to 1e3 times
@@ -1258,10 +1293,10 @@ set.
   the same grids with the lower and the upper bound in its place.
 - Families. The full-kernel check leaves out the exponential-distance
   family of `inversion.prior_families`. The driver runs the Tikhonov
-  inversion in every stage (`inversion.method`). A nonnegative solve that
-  stops short of its optimality tolerance is reported as not evaluated with
-  its reason, for the check or for the sensitivity row it belongs to, and
-  the run goes on.
+  inversion in every stage (`inversion.method`). A nonnegative solve whose
+  retry fails both acceptance tests of section 8 is reported as not
+  evaluated with its reason, for the check or for the sensitivity row it
+  belongs to, and the run goes on.
 - Low counts. The interval bootstrap costs at least 300 refits of a scan.
   It runs only where the Fisher interval is unresolved or differs from the
   profile interval by more than 10 percent of its width, the check that
