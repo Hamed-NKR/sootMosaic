@@ -283,6 +283,107 @@ against the array length.
   of them a fixture of `TEST_INV_IMPORT` with that tolerance. Diffusion does
   not move the peak (Dubey and Dhaniyala 2011, Fig. 4a), so the lag holds
   for the diffusing transfer function.
+- **Laminar area (`dma_scan.area_correction`, off by default).** The up
+  scan also changes how many particles of one mobility the classifier
+  passes. In the ramp interior the time area of the scanning transfer
+  function is f times that of the fixed-voltage one, so counts read with
+  the fixed-voltage area give a number concentration high by f
+  (N_corrected = N/f). This is the concentration correction of Collins et
+  al. (2004, Eq. 9, p. 850, coefficients in Table 3, p. 847). f is reported
+  for every laminar observation and kernel (`area_factor_1`). With the key
+  true, the kernel multiplies each classifier-exit source cell, before the
+  downstream delay and mixing, by the area factor of the mobility it
+  classifies (`area_scale_1`).
+  - *Why not their polynomial.* Table 3 is fitted for the 3081 geometry at
+    a flow ratio of 10 and 2.5 L/min, over t_r/tau up to 2.5. Other flow
+    ratios need a separate calculation. The recorded settings span flow
+    ratios of 8 to 50 and t_f/tau_r of 0.03 to 0.66, where the polynomial
+    gives 25 to 50 percent less than the trajectory result, so f is
+    computed for each scan from its own flows and ramp.
+  - *How f is computed.* The exact interior area under the stated ideal
+    equations, evaluated numerically. With s = (t_e - t)/tau_r, a path from
+    omega_i at the inlet to omega_o at the outlet follows
+    omega = omega_o + P (1 - exp(-s)), P proportional to the exit voltage.
+    The axial equation gives t_f/tau_r as the integral of u over s from 0 to
+    -ln(1 - (omega_i - omega_o)/P), u the axial velocity over its mean
+    (Mamakos et al. 2008, Eqs. 4a-4b, 10a, 11a-11b). One bisection in P is
+    made for the path from the outer wall and one for the path from the
+    inner edge of the aerosol inlet. Flux is conserved from inlet to outlet,
+    so at outlet fraction F_o the time area is tau_r ln(P_wall/P_edge),
+    against tau_r ln(F_o/(F_o - F_a)) at a fixed voltage. Both are averaged
+    over the sample band (Gauss-Legendre rules of 24 and 48 points). To first
+    order f = 1 + K t_f/tau_r, with
+    K = 0.0520 at 2.5/0.3 L/min and 0.0728 at 15/0.3. Beyond t_f/tau_r of
+    about 2.5 a particle from the outer wall cannot reach the outlet, f is
+    reported as NaN and the switch refuses the scan.
+  - *Where it applies.* At the ends of the ramp the same two edge paths
+    are traced back through the recorded command, low hold, ramp and high
+    hold. A path from omega_i to omega_o that leaves at t_e follows
+    omega(t) = omega_o + A (Y(t_e) - Y(t)), with Y the time integral of the
+    command and A = k Z, and the time integral of u from its entry to t_e
+    equals t_f (Wang and Flagan 1990, Eqs. 9-11). The edge paths are solved
+    at 41 exit times over two transits after each end of the ramp. In
+    between they scale with the ramp, and in the holds the static values
+    hold.
+    - At outlet fraction F_o a mobility leaves between the exit times at
+      which the edge path and the wall path need it. A kernel cell at its
+      averaged voltage V transmits the box (1 - g)(F_o - F_i)/(V t_f).
+    - The factor of a mobility is the ratio of the two transmission times
+      over the cells' exit times, summed over the sample band. Each cell
+      takes the factor of the mobility at the middle of its box.
+    - This makes the counts of every mobility over the record right to
+      zeroth order in the box width. Against an independent laminar
+      trajectory generator the counts of broad distributions, interior
+      peaks and peaks at the ramp end agree within 0.03 percent. Narrow
+      peaks (GSD 1.05 to 1.08) within about one transit after the ramp
+      start keep up to 0.07 percent at t_f/tau_r 0.31. A rule by exit time
+      is not enough. The factor by exit time first falls below one after
+      the ramp start (about 0.996 at 2.5/0.3 L/min and t_f/tau_r 0.26), because those particles entered
+      during the low hold, then rises to f within about one transit, and
+      overshoots at the ramp end. A narrow peak there is placed by the
+      kernel at slightly different exit times than the trajectories place
+      it.
+    - The source-cell test checks interior cell factors against f within
+      1e-5 and the edge-path comparison `area_profile_gap_1` within 1e-6.
+    - A mobility transmitted only within a constant-voltage hold, past its
+      transient, keeps one. A mobility seen in a hold and at a ramp end
+      takes the ratio of its whole record, so cells of a hold can differ
+      from one.
+    - Plug flow leaves the area unchanged (Wang and Flagan 1990, Eq. 24,
+      p. 234), so the factor is one under `plug_transit_average` and
+      `static`. Explicit cells carry no ramp and take one.
+    - The reported calculations of Dubey and Dhaniyala (2011, Fig. 4b) show
+      no change of area with diffusion, taken here as an applicability
+      assumption for the diffusing kernel.
+  - *Later broadening.* A model of the scanning broadening must carry this
+    area in its own normalization and replace the factor, not multiply an
+    area-correct transfer function by f again.
+
+  | Setting (recorded scans) | t_f/tau_r | f - 1 |
+  | --- | --- | --- |
+  | 2.5 to 3 L/min, 120 s, tandem | 0.23 to 0.31 | 1.5 to 2.0 percent |
+  | 2.5 to 3 L/min, 180 s, tandem | 0.14 to 0.22 | 0.9 to 1.3 percent |
+  | 12 to 15 L/min | 0.025 to 0.066 | 0.2 to 0.5 percent |
+  | 2.5 L/min, 14 to 965 nm, 180 s | about 0.39 | 2.5 to 2.8 percent |
+  | 2.5 L/min, 14 to 965 nm, 120 s | 0.63 to 0.66 | 4.7 to 5.4 percent |
+
+  The factor agrees with an independent laminar trajectory simulation over
+  the 83 tested interior settings within 0.05 percentage points (largest
+  difference 0.022, a fixture of `TEST_INV_KERNEL`), and gives 1.9387
+  percent at 2.5/0.3 L/min and tau_r = 28.76 s. The apparent contradiction
+  between the nonuniform-flow studies disappears when their integration
+  variables match. Collins et al. (2004, Fig. 16) give a larger number
+  after inversion. Mamakos et al. (2008, Fig. 5, pp. 237-238) give a
+  slightly smaller area over linear mobility normalized by the plug value,
+  and the time area is the 1/x-weighted integral of the same transfer
+  function, larger at the same t_f/tau. Dubey and Dhaniyala (2011, Eq. 15,
+  p. 1038) give a larger arrival-time area for flow ratios of about 3 to 20
+  with the particle residence time of their trajectories. The uniform-flow
+  result of Wang and Flagan supplies the area-neutral limit. The records
+  hold the low hold, the up ramp and the high hold, and the down retrace is
+  not counted, so the down-scan row of Table 3 does not apply. The
+  trajectory equations assume fully developed flow without entrance or exit
+  regions.
 - **Covered history under the laminar window.** The kernel needs the
   command over the window w before each exit time. The mask keeps the full
   column transit t_f, as under plug flow, a margin of (1 - 2c) t_f beyond
@@ -395,12 +496,12 @@ against the array length.
   refused.
 - **Exports.** Route B keeps the diameter axis of its export. No scan timing
   is applied to it.
-- **Limit.** The laminar window gives the shift in location only. The
-  laminar profile also broadens the scanning transfer function, by about 1
-  percent in the width of a narrow peak at 2.5 L/min sheath flow (Mamakos et
-  al. 2008, Figs. 3 and 5, and Dubey and Dhaniyala 2011). The two papers
-  give its change in area over different variables, normalized mobility and
-  arrival time, which can move in opposite directions. It is not built.
+- **Limit.** The laminar window and the area factor give the shift in
+  location and the change in area (the latter off by default). The laminar
+  profile also broadens the
+  scanning transfer function, by about 1 percent in the width of a narrow
+  peak at 2.5 L/min sheath flow (Mamakos et al. 2008, Figs. 3 and 5, and
+  Dubey and Dhaniyala 2011). The broadening is not built.
 - **Validation.** Two rows of the validation suite check this clock
   against counts computed without the history helper and the kernel
   assembly (section 17). `recorded_scan_clock` averages the command over the

@@ -227,6 +227,7 @@
   },
   "dma_scan": {
     "model": "laminar_lag_average",
+    "area_correction": false,
     "prehistory": "mask",
     "uncovered_response_max_1": 1e-08,
     "split_length_cm": 29,
