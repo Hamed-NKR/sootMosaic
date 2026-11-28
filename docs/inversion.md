@@ -55,7 +55,12 @@ normal mode is listed as excluded. The reader returns the
 times of the count array (`count_duration_s`, `ramp_start_s`,
 `ramp_duration_s` and both holds) and the column transit time.
 `dma_scan.model` selects how the transit enters the kernel, the laminar
-lag by default. The reader also returns the tube length of the run header,
+lag by default. Route A observations with recorded voltage history report
+`area_factor_1`, the ramp-interior time-area ratio. Under `laminar_lag_average`,
+`dma_scan.area_correction` applies a mobility-dependent source-cell factor over
+the recorded command, following Collins et al. (2004, Eq. 9) and the
+trajectories of Wang and Flagan (1990, Eqs. 9-11) and Mamakos et al. (2008,
+Eqs. 10a, 11a-11b). The option defaults to false. The reader also returns the tube length of the run header,
 the tube whose transit the recorded delay holds. With the tube segments of
 `dma_scan` set, the part before the make-up tee runs at the classifier
 aerosol flow and the delay grows accordingly. The scan
