@@ -3,8 +3,9 @@ function [omega, info] = TFER_DMA(zp, voltage_v, charge, cfg, diffusing)
 % ----------------------------------------------------------------------- %
 %
 % Inputs:
-%     zp: Positive electrical mobility magnitude, any shape (m2/(V s))
-%     voltage_v: Positive classifier voltage magnitude, scalar (V)
+%     zp: Positive electrical mobility magnitude, any shape. For a vector...
+%         ...voltage, the columns of omega follow zp(:) (m2/(V s))
+%     voltage_v: Positive classifier voltage magnitude, scalar or vector (V)
 %     charge: Nonzero integer charge state, scalar (-)
 %     cfg: Resolved inversion configuration. SI scan flows are aerosol,...
 %         ...sheath and excess; sample flow follows from conservation....
@@ -13,9 +14,14 @@ function [omega, info] = TFER_DMA(zp, voltage_v, charge, cfg, diffusing)
 % ----------------------------------------------------------------------- %
 %
 % Outputs:
-%     omega: Probability per entering particle, with the shape of zp (-)
+%     omega: Probability per entering particle, with the shape of zp for a...
+%         ...scalar voltage, one row per voltage and one column per...
+%         ...element of zp for a vector voltage (-)
 %     info: Flow ratios, geometry factor, centroid mobility and diffusion...
-%         ...standard deviation in normalized mobility, sigma_z_ratio (-)
+%         ...standard deviation in normalized mobility, sigma_z_ratio (-)....
+%         ...A vector voltage gives zstar_m2_v_s one row per voltage and...
+%         ...sigma_z_ratio one row per voltage and one column per element...
+%         ...of zp
 % ----------------------------------------------------------------------- %
 % Method: Stolzenburg (2018, Eqs. 10, 16, 18, 26, 29-34, 39-40 and...
 %     ...A2-A5, A15); Sipkens et al. (2020, part I, Eqs. 5-9).
@@ -26,8 +32,8 @@ if ~islogical(diffusing) || ~isscalar(diffusing)
     fail('InvalidDiffusion', 'The diffusion switch must be logical.');
 end
 if ~positive(zp) || isempty(zp) || ~positive(voltage_v) || ...
-        ~isscalar(voltage_v) || ~isnumeric(charge) || ~isreal(charge) || ...
-        ~isscalar(charge) || ~isfinite(charge) || charge == 0 || ...
+        isempty(voltage_v) || ~isvector(voltage_v) || ~isnumeric(charge) || ...
+        ~isreal(charge) || ~isscalar(charge) || ~isfinite(charge) || charge == 0 || ...
         charge ~= fix(charge)
     fail('InvalidInput', ...
         'Require positive mobility, voltage and integer charge.');
@@ -82,41 +88,67 @@ xs = streamline(1-beta_ratio*(1+delta)/(2*(1+beta_ratio)), c, fcum);
 ic = integral(@(x) fc(x).^2.*x, xs, xa, ...
     'AbsTol', 1e-13, 'RelTol', 1e-12) / (1-c);
 g_dma = (4*(1+beta_ratio)^2*ic/(1-c) + (xa-xs)/(len/r2)^2)*(-lc/2);
-zstar = (qc+qm)*log(r2/r1)/(4*pi*len*voltage_v);
-ratio = double(zp)/zstar;
-sigma = zeros(size(ratio));
-if diffusing
-    sigma = sqrt(ratio*g_dma*params.constants.kb_j_k*temp / ...
-        (abs(charge)*params.constants.e_c*voltage_v));
-end
+edges = [beta_ratio, -beta_ratio, beta_ratio*delta, -beta_ratio*delta];
+signs = [1, 1, -1, -1];
+zmob = double(zp);
+n = numel(voltage_v);
+want_info = nargout > 1;
 
-% Evaluating the trapezoid and its decaying diffusion correction
-offset = ratio - 1;
-omega = max(0, min(beta_ratio-abs(offset), beta_ratio*(1-abs(delta)))) / ...
-    (beta_ratio*(1-delta));
-if diffusing
-    edges = [beta_ratio, -beta_ratio, beta_ratio*delta, -beta_ratio*delta];
-    signs = [1, 1, -1, -1];
-    correction = zeros(size(ratio));
-    for k = 1:4
-        arg = abs(offset + edges(k))./(sqrt(2)*sigma);
-        ec = zeros(size(arg));
-        active = arg < 26;
-        u = arg(active);
-        ec(active) = exp(-u.^2)/sqrt(pi) - u.*erfc(u);
-        correction = correction + signs(k)*ec;
+% Solving each voltage with the shared geometry
+for i = 1:n
+    volt = voltage_v(i);
+    zs = (qc+qm)*log(r2/r1)/(4*pi*len*volt);
+    ratio = zmob/zs;
+    sigma = zeros(size(ratio));
+    if diffusing
+        sigma = sqrt(ratio*g_dma*params.constants.kb_j_k*temp / ...
+            (abs(charge)*params.constants.e_c*volt));
     end
-    omega = omega + sigma.*correction/(sqrt(2)*beta_ratio*(1-delta));
-    omega = max(0, min(min(1, qs/qa), omega));
+
+    % Evaluating the trapezoid and its decaying diffusion correction
+    offset = ratio - 1;
+    omega = max(0, min(beta_ratio-abs(offset), beta_ratio*(1-abs(delta)))) / ...
+        (beta_ratio*(1-delta));
+    if diffusing
+        correction = zeros(size(ratio));
+        for k = 1:4
+            arg = abs(offset + edges(k))./(sqrt(2)*sigma);
+            ec = zeros(size(arg));
+            active = arg < 26;
+            u = arg(active);
+            ec(active) = exp(-u.^2)/sqrt(pi) - u.*erfc(u);
+            correction = correction + signs(k)*ec;
+        end
+        omega = omega + sigma.*correction/(sqrt(2)*beta_ratio*(1-delta));
+        omega = max(0, min(min(1, qs/qa), omega));
+    end
+    if any(~isfinite(omega(:))) || ~isfinite(g_dma) || ...
+            ~isfinite(zs) || any(~isfinite(sigma(:)))
+        fail('NumericRange', 'Inputs exceed the finite transfer range.');
+    end
+    if n > 1
+        if i == 1
+            zstar = zeros(n, 1, 'like', zs);
+            omega_rows = zeros(n, numel(zp), 'like', omega);
+            if want_info, sigma_rows = zeros(n, numel(zp), 'like', sigma); end
+        end
+        zstar(i) = zs;
+        omega_rows(i, :) = omega(:).';
+        if want_info, sigma_rows(i, :) = sigma(:).'; end
+    end
 end
-if any(~isfinite(omega(:))) || ~isfinite(g_dma) || ...
-        ~isfinite(zstar) || any(~isfinite(sigma(:)))
-    fail('NumericRange', 'Inputs exceed the finite transfer range.');
+if n > 1
+    omega = omega_rows;
+    if want_info, sigma = sigma_rows; end
+else
+    zstar = zs;
 end
-info = struct('beta', beta_ratio, 'delta', delta, 'g_dma', g_dma, ...
-    'zstar_m2_v_s', zstar, 'sigma_z_ratio', sigma, ...
-    'sample_flow_m3_s', qs, 'xa_ratio', xa, 'xs_ratio', xs, ...
-    'ic_difference_ratio', ic, 'diffusing', diffusing);
+if want_info
+    info = struct('beta', beta_ratio, 'delta', delta, 'g_dma', g_dma, ...
+        'zstar_m2_v_s', zstar, 'sigma_z_ratio', sigma, ...
+        'sample_flow_m3_s', qs, 'xa_ratio', xa, 'xs_ratio', xs, ...
+        'ic_difference_ratio', ic, 'diffusing', diffusing);
+end
 end
 
 function x = streamline(target, c, fcum)
