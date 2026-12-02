@@ -165,7 +165,7 @@ control condition mappings, fits, reference relations, and exports.
 - Forward models of the classifiers, particle charging, tube losses and counter efficiency turn each scan into a matrix problem. Raw SMPS scans follow the recorded voltage command, with the laminar transit through the classifier column and the split flow of the counter tube included. The optional laminar up-scan area correction follows Collins et al. (2004, Eq. 9) and defaults to false.
 - Regularized solvers recover the size distribution of each scan. Separate functions give its posterior covariance and fit lognormal peaks.
 - Density calibration, mass integration and group averaging give effective density and mass concentration with intervals.
-- `INV.main_inv_tandem` reads the sweeps of a campaign table and re-processes each through a 2D inversion into effective density against mobility diameter, pooled per condition. Per-setpoint 1D checks run beside it on request.
+- `INV.main_inv_tandem` reads the sweeps of a campaign table and re-processes each through a 2D inversion into effective density against mobility diameter, pooled per condition. Per-setpoint 1D checks run beside it on request. With `run.checkpoint` true, each finished 2D inversion that builds its own kernel is saved as one file under `checkpoints/solves` in the output folder, and a run that stops part-way continues from those files when started again with `opts.Resume`.
 - A validation suite scores interval coverage on synthetic scans, and a release gate ties its result to the code and configuration it ran on.
 
 The [inversion guide](docs/inversion.md) covers configuration, call order,
