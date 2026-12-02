@@ -5,19 +5,23 @@ function report = TEST_INV_SOLVERS()
 % Outputs:
 %     report: One name and pass flag per case. Failures raise...
 %         ...sootMosaic:QA:InvSolversFailed. Random cases use fixed seeds.
-%         ...The private KKT checker and solve sequence of INV.LSQ are...
-%         ...tested through copies in a temporary folder, removed afterwards
+%         ...The private KKT checker, solve sequence and block-exchange...
+%         ...solver of INV.LSQ are tested through copies in a temporary...
+%         ...folder, removed afterwards
 % ----------------------------------------------------------------------- %
 % Method: Sipkens et al. (2020, part II, Eqs. 26, 38, 42-46);
 %     ...Huckle and Sedlacek (2012, Eqs. 1-2); Twomey (1975, Eq. 7);
 %     ...Markowski (1987, Eq. 7); Bardsley and Fox (2012); Boyd and...
-%     ...Vandenberghe (2004, Sec. 5.5.3); Higham (2002, Lemma 3.1).
+%     ...Vandenberghe (2004, Sec. 5.5.3); Higham (2002, Lemma 3.1);...
+%     ...Portugal et al. (1994); Lawson and Hanson (1974, Ch. 23); Kim...
+%     ...and Park (2011, Algorithm 1); Bro and de Jong (1997).
 
 folder = tempname;
 mkdir(folder);
 remove_folder = onCleanup(@() remove_copies(folder));
 kkt = private_function('lsq_kkt', folder);
 admit = private_function('lsq_admit', folder);
+block = private_function('lsq_block', folder);
 tests = {@order_zero, @order_one, @order_two, @active_set, ...
     @trust_bound, @two_stages, @stage_shapes, @posterior, ...
     @exponential, @partial_grid, @mixture, @delta_linear, @delta_gm, ...
@@ -31,7 +35,16 @@ tests = {@order_zero, @order_one, @order_two, @active_set, ...
     @() kkt_near_dependent(kkt), @() kkt_inaccurate(kkt), ...
     @() kkt_arithmetic(kkt), @lsq_compatibility, ...
     @() lsq_sequence(admit, kkt), @() kkt_saved_scale(kkt, admit), ...
-    @zero_observations};
+    @zero_observations, @() block_agreement(block), ...
+    @() block_degenerate(block, kkt), ...
+    @() block_ill_conditioned(block, kkt), ...
+    @() block_starts(block), @lsq_retry_notice, ...
+    @() block_scales(block), @() block_limit(block), ...
+    @() block_rank_deficient(block, kkt), @lsq_starts, ...
+    @() block_stalled(block), @() block_inexact(block), ...
+    @() block_mixed_sizes(block, kkt), ...
+    @() block_small_compat(block), @() block_reentry(block), ...
+    @() block_budget_class(block), @() block_direct_converged(block, kkt)};
 names = {'order zero closed form', 'order one closed form', ...
     'order two closed form', 'independent active set', 'trust zero bound', ...
     'explicit equal-order stages', 'unequal stage row counts', ...
@@ -58,7 +71,22 @@ names = {'order zero closed form', 'order one closed form', ...
     'unchanged outputs of admitted solves', ...
     'retry and acceptance sequence', ...
     'multiples of the solution at whitened scales', ...
-    'zero observations on responding rows'};
+    'zero observations on responding rows', ...
+    'block exchanges against the built-in solver', ...
+    'block exchanges on degenerate systems', ...
+    'block exchanges on an ill-conditioned system', ...
+    'warm and cold starts of the block exchanges', ...
+    'notice of a retried nonnegative solve', ...
+    'block exchanges at extreme scales', ...
+    'step limit of the single steps', ...
+    'dependent columns without prior rows', ...
+    'start input of the nonnegative entry', ...
+    'single steps that stall', ...
+    'inputs outside exact scaling', ...
+    'small coordinates beside large ones', ...
+    'small coordinates at one single step per column', ...
+    'free set that is entered again', ...
+    'integer step budget', 'direct solve of converged results'};
 report = repmat(struct('name', '', 'pass', false), numel(tests), 1);
 saved = rng;
 restore = onCleanup(@() rng(saved));
@@ -831,6 +859,493 @@ expect(@() admit(a, b, @() 10*best, @() 10*best, ...
     @(x) relative_gradient(a, b, x)), 'sootMosaic:LSQ:Optimality');
 x = INV.LSQ(a, b);
 check(max(abs(x./best-1)) < 1e-12);
+end
+
+function block_agreement(block)
+% Small well-conditioned systems, where the built-in solver gives the same...
+    % ...solution and the same free set
+rng(75, 'twister');
+for k = 1:60
+    a = randn(8+mod(k, 30), 2+mod(k, 7)); b = randn(size(a, 1), 1);
+    if mod(k, 2) == 0, b = a*abs(randn(size(a, 2), 1))+.1*b; end
+    [x, state] = block(a, b);
+    reference = lsqnonneg(a, b, optimset('Display', 'off'));
+    check(state.converged_1 && all(x >= 0) && isequal(x > 0, reference > 0));
+    check(state.direct_1 == any(x > 0));
+    near(x, reference, 1e-13);
+    near(INV.LSQ(a, b), reference, 1e-13);
+end
+% Square, wide and single-column systems
+near(block(eye(3), [1; -2; 3]), [1; 0; 3], 1e-15);
+near(block([2; 1], [1; 3]), 1, 1e-15);
+check(block([2; 1], [-1; -3]) == 0);
+a = [1 0 1; 0 1 1]; x = block(a, [1; 2]);
+check(all(x >= 0));
+near(a*x, [1; 2], 1e-14);
+end
+
+function block_degenerate(block, kkt)
+% An all-zero solution, no coordinate on the bound, a zero column,...
+    % ...duplicate columns and a rank-deficient matrix with prior rows
+a = [1 0; 0 1; 1 1];
+[x, state] = block(a, -[1; 2; 3]);
+check(isequal(x, [0; 0]) && state.converged_1 && state.exchange_count == 0);
+[x, state] = block(a, zeros(3, 1));
+check(isequal(x, [0; 0]) && state.converged_1);
+h = hadamard(8);
+a = h(:, 1:3)+h(:, [2 3 1])/4; target = [1; 2; 3];
+b = a*target+h(:, 5:8)*[1; -1; .5; 2];
+[x, state] = block(a, b);
+check(state.converged_1 && state.exchange_count == 1 && state.direct_1);
+near(x, target, 1e-14);
+% A zero column stays on the bound and leaves the other columns as they are
+a = [1 0 1; 2 0 0; 3 0 1; 1 0 2]; b = [1; 2; 2; 1];
+x = block(a, b);
+check(x(2) == 0 && kkt(a, b, x));
+near(x([1 3]), lsqnonneg(a(:, [1 3]), b), 1e-14);
+% Duplicate columns share one fit, the solution is not unique
+a = [1 1 0; 2 2 1; 3 3 1; 1 1 4]; b = [2; 3; 7; 5];
+[x, state] = block(a, b);
+reference = lsqnonneg(a(:, [1 3]), b);
+check(state.converged_1 && ~state.direct_1 && all(x >= 0) && kkt(a, b, x));
+near(a*x, a(:, [1 3])*reference, 1e-14);
+near([x(1)+x(2); x(3)], reference, 1e-14);
+% Rank one with prior rows of full rank
+a = [[1 1; 2 2; 3 3]; 1e-3*eye(2)]; b = [1; 2; 3; 0; 0];
+x = block(a, b);
+near(x, lsqnonneg(a, b), 1e-13);
+near(INV.LSQ(a, b), x, 1e-15);
+check(kkt(a, b, x) && relative_gradient(a, b, x) <= 1e-8);
+a = [[1 -1; 2 -2; 3 -3]; 1e-3*eye(2)];
+x = block(a, b);
+check(x(1) > 0 && x(2) == 0 && kkt(a, b, x));
+end
+
+function block_ill_conditioned(block, kkt)
+% A smoothing kernel with weak difference rows (condition number above...
+    % ...1e9), judged by the optimality conditions themselves. Both the...
+    % ...block exchanges and the single steps take part
+[a, b] = kernel_system();
+check(cond(a) > 1e9);
+[x, state] = block(a, b);
+g = a'*(a*x-b);
+tolerance = 1e-10*norm(a)*(norm(a)*norm(x)+norm(b));
+check(strcmp(state.status, 'converged') && state.converged_1);
+check(all(x >= 0) && any(x == 0) && any(x > 0));
+check(state.exchange_count > 0 && state.step_count > 0);
+check(all(abs(g(x > 0)) <= tolerance) && all(g(x == 0) >= -tolerance));
+check(relative_gradient(a, b, x) <= 1e-8 && kkt(a, b, x));
+% The objective does not exceed that of the built-in solver beyond rounding
+reference = lsqnonneg(a, b, optimset('Display', 'off'));
+check(norm(a*x-b)^2 <= norm(a*reference-b)^2*(1+1e-12));
+near(INV.LSQ(a, b), x, 1e-15);
+end
+
+function block_starts(block)
+% Starts on the solution, beside it, on every column, on a random set and...
+    % ...below zero give the solution of the empty start
+rng(77, 'twister');
+for k = 1:20
+    a = randn(12+k, 3+mod(k, 6)); b = randn(size(a, 1), 1);
+    n = size(a, 2);
+    cold = block(a, b);
+    starts = {cold, cold+abs(randn(n, 1)), ones(n, 1), rand(n, 1) > .5, ...
+        zeros(n, 1), -ones(n, 1), randn(n, 1)};
+    for j = 1:numel(starts)
+        [x, state] = block(a, b, double(starts{j}));
+        check(state.converged_1);
+        near(x, cold, 1e-13);
+    end
+    [~, state] = block(a, b, cold);
+    check(state.exchange_count == 0);
+    near(INV.LSQ(a, b, starts{2}), cold, 1e-13);
+end
+% A start on one of two duplicate columns keeps the shared fit
+a = [1 1 0; 2 2 1; 3 3 1; 1 1 4]; b = [2; 3; 7; 5];
+cold = block(a, b);
+[x, state] = block(a, b, [0; 1; 1]);
+check(state.converged_1 && x(1) == 0 && x(2) > 0);
+near(a*x, a*cold, 1e-14);
+end
+
+function lsq_retry_notice()
+% An admitted first candidate raises no warning. A solve without a...
+    % ...candidate raises sootMosaic:LSQ:Retry before the built-in solver,...
+    % ...whose result goes through the relative gradient test and, where...
+    % ...that refuses it, the columnwise KKT test
+[a, b] = hadamard_system();
+lastwarn('');
+INV.LSQ(a, b);
+[~, identifier] = lastwarn;
+check(isempty(identifier));
+saved = warning('off', 'sootMosaic:LSQ:Retry');
+restore = onCleanup(@() warning(saved));
+expect(@() INV.LSQ([2^-600; 0], [2^500; 0]), 'sootMosaic:LSQ:Optimality');
+[~, identifier] = lastwarn;
+check(strcmp(identifier, 'sootMosaic:LSQ:Retry'));
+end
+
+function block_scales(block)
+% Systems far below and far above one, large data outside the column...
+    % ...space, and scales that the gradient test cannot certify
+a = 2^-600*[1; 0];
+[x, state] = block(a, a);
+check(x == 1 && strcmp(state.status, 'converged') && state.direct_1);
+check(INV.LSQ(a, a) == 1);
+for scale = [2^-600, 2^600]
+    a = scale*[1 0; 0 1; 1 1]; b = scale*[1; 2; 3];
+    [x, state] = block(a, b);
+    check(strcmp(state.status, 'converged') && state.direct_1);
+    near(x, [1; 2], 1e-15);
+    near(INV.LSQ(a, b), [1; 2], 1e-15);
+end
+% Unequal scales of a and b with a representable solution
+[x, state] = block(2^450*[1; 1], 2^-450*[1; 1]);
+check(abs(x*2^900-1) < 1e-15 && strcmp(state.status, 'converged'));
+[x, state] = block(2^-450*[1; 1], 2^450*[1; 1]);
+check(abs(x*2^-900-1) < 1e-15 && strcmp(state.status, 'converged'));
+% Data outside the column space do not hide a descent gradient
+[x, state] = block([2^-30; 0], [1; 2^50]);
+check(x == 2^30 && strcmp(state.status, 'converged'));
+lastwarn('');
+x = INV.LSQ([1; 0], [1; 2^50]);
+[~, identifier] = lastwarn;
+check(x == 1 && isempty(identifier));
+% A solution beyond the range of the given units ends without...
+    % ...convergence, from either start
+starts = {[], 1};
+for k = 1:2
+    [x, state] = block([2^-600; 0], [2^500; 0], starts{k});
+    check(x == 0 && strcmp(state.status, 'numerical') && ...
+        ~state.converged_1 && ~state.direct_1);
+end
+end
+
+function block_limit(block)
+% The step limit, reached with no single step allowed. The last feasible...
+    % ...iterate comes back without convergence
+[a, b] = kernel_system();
+[x, state] = block(a, b, [], 0);
+check(strcmp(state.status, 'step-limit') && ~state.converged_1);
+check(~state.direct_1 && all(isfinite(x)) && all(x >= 0));
+best = block(a, b);
+check(norm(a*x-b) > norm(a*best-b));
+% The budget is a finite nonnegative real scalar. A fraction is not...
+    % ...rounded, a twentieth of a step per column lets two coordinates...
+    % ...enter here
+[~, state] = block(a, b, [], .05);
+check(strcmp(state.status, 'step-limit') && state.step_count >= 2);
+% A budget whose total limit is not finite or leaves no room below 2^53...
+    % ...for the count is refused as well, a large one that fits is not
+refused = {NaN, Inf, -1, [1 2], 'a', 1i, true, realmax, flintmax, ...
+    flintmax/size(a, 2)};
+expect(@() block(1, 1, [], flintmax), 'sootMosaic:LSQ:Steps');
+for k = 1:numel(refused)
+    expect(@() block(a, b, [], refused{k}), 'sootMosaic:LSQ:Steps');
+end
+[~, state] = block(a, b, [], 1e6);
+check(strcmp(state.status, 'converged'));
+end
+
+function block_stalled(block)
+% A column that repeats its neighbour up to 2^-51 keeps a descent gradient...
+    % ...on the bound, while its solve returns it at zero. The single...
+    % ...steps of the kernel system end, and the status tells
+[a, b] = kernel_system();
+a = blkdiag(a, [1 1; 0 2^-51]);
+b = [b; 1; 2^10];
+[x, state] = block(a, b);
+check(strcmp(state.status, 'stalled') && ~state.converged_1);
+check(~state.direct_1 && state.step_count > 0);
+check(all(isfinite(x)) && all(x >= 0));
+% The twins share the fit of their row. Which of them is at zero rests...
+    % ...with the pivoting of the solve
+check(abs(x(41)+x(42)-1) < 1e-12 && (x(41) == 0 || x(42) == 0));
+g = a'*(a*x-b);
+check(any(x == 0 & g < 0));
+end
+
+function block_inexact(block)
+% Inputs whose scaling by powers of two would lose entries, or that are...
+    % ...not finite, end as numerical. Rows without response do not count
+a = [2^-600; 0];
+cases = {[2^-600; 2^600], [2^-600; 1]};
+for k = 1:2
+    [x, state] = block(a, cases{k});
+    check(x == 1 && strcmp(state.status, 'converged') && state.direct_1);
+    lastwarn('');
+    x = INV.LSQ(a, cases{k});
+    [~, identifier] = lastwarn;
+    check(x == 1 && isempty(identifier));
+end
+[x, state] = block([1; 0], [1; 2^500]);
+check(x == 1 && strcmp(state.status, 'converged'));
+[x, state] = block([1; 2^-600], [1; 2^500]);
+check(abs(x-1) < 1e-15 && strcmp(state.status, 'converged'));
+a = 2^-1060*[3; 5];
+[x, state] = block(a, a);
+check(abs(x-1) < 1e-15 && strcmp(state.status, 'converged'));
+% Data and matrix entries too far apart for one power of two
+refused = {[1; 1], [2^-600; 2^600]; ...
+    [2^600 0; 0 2^-600; 0 0], [2^600; 2^-600; 1]; ...
+    [1; 2^-1020], [2^-1000; 1]; ...
+    Inf, 0; 0, NaN; [1 NaN; 0 1], [1; 1]};
+for k = 1:size(refused, 1)
+    [x, state] = block(refused{k, 1}, refused{k, 2});
+    check(strcmp(state.status, 'numerical') && ~state.converged_1);
+    check(~any(x) && ~state.direct_1);
+end
+% The entry warns and returns what the built-in solver gives
+a = [1; 1]; b = [2^-600; 2^600];
+saved = warning('off', 'sootMosaic:LSQ:Retry');
+restore = onCleanup(@() warning(saved));
+lastwarn('');
+x = INV.LSQ(a, b);
+[~, identifier] = lastwarn;
+check(strcmp(identifier, 'sootMosaic:LSQ:Retry'));
+check(isequal(x, lsqnonneg(a, b, optimset('Display', 'off'))));
+% Arithmetic and rounding bound are those of binary64. Another class...
+    % ...ends as numerical, a sparse double array is solved, and the...
+    % ...entry keeps the refusal of the built-in solver for single input
+other = {single([2; 1]), single([1; 3]); int32([2; 1]), [1; 3]; ...
+    [2; 1], single([1; 3]); [2; 1], [1; 3] > 0};
+for k = 1:size(other, 1)
+    [x, state] = block(other{k, 1}, other{k, 2});
+    check(isa(x, 'double') && isequal(x, 0));
+    check(strcmp(state.status, 'numerical') && ~state.direct_1);
+end
+check(isequal(block(sparse([2; 1]), sparse([1; 3])), block([2; 1], [1; 3])));
+raised = false;
+try
+    INV.LSQ(single([1 0; 0 1; 1 1]), single([1; 2; 3]));
+catch
+    raised = true;
+end
+check(raised);
+end
+
+function block_rank_deficient(block, kkt)
+% Dependent columns without prior rows. The fit is unique, the solution...
+    % ...is not, and the public entry keeps its rank refusal
+quiet = optimset('Display', 'off');
+systems = {[1 2 3; 2 4 6; 1 1 1; 0 1 2; 1 0 -1], [1; 3; 2; 1; 0]; ...
+    ones(4, 3), [1; 2; 3; 4]; ...
+    [1 2 0 1; 0 1 1 1], [1; 1]; ...
+    [1 -1 2; 2 -2 4; 3 -3 6; 1 -1 2], [1; 2; 3; 2]};
+for k = 1:size(systems, 1)
+    a = systems{k, 1}; b = systems{k, 2};
+    [x, state] = block(a, b);
+    check(strcmp(state.status, 'converged') && all(x >= 0) && kkt(a, b, x));
+    near(a*x, a*lsqnonneg(a, b, quiet), 1e-13);
+    if size(a, 1) >= size(a, 2)
+        expect(@() INV.LSQ(a, b), 'sootMosaic:LSQ:Rank');
+    end
+end
+% Large data on rows without response do not hide the shared gradient
+[x, state] = block([1 1; 0 0; 0 0], [1; 2^50; 0]);
+check(strcmp(state.status, 'converged') && all(x >= 0));
+check(abs(x(1)+x(2)-1) < 1e-15);
+% Nor do large data outside the column space on rows with response. The...
+    % ...shared fit is one part in 2^50 of the data, which leaves it a...
+    % ...few bits, enough to round to its exact value of one. The error...
+    % ...of the solve is then a gradient far beyond an allowance that...
+    % ...follows the reachable data, so a twin at zero ends as stalled
+[x, state] = block([1 1; 1 1], [2^50+1; 1-2^50]);
+check(any(strcmp(state.status, {'converged', 'stalled'})) && all(x >= 0));
+check(abs(x(1)+x(2)-1) < .5);
+end
+
+function block_mixed_sizes(block, kkt)
+% A coordinate far smaller than its neighbour. With one coordinate per row...
+    % ...the solve is exact, and the small coordinate comes back exactly at...
+    % ...the ratios 2^20 to 2^1000, as from the built-in solver. Up to 2^49...
+    % ...an exchange frees it, beyond that a single step on its rounding bound
+quiet = optimset('Display', 'off');
+u = eps/2; eta = 10*u/(1-10*u);
+for power = [20 40 49 50 60 1000]
+    for small = 1:2
+        b = [2^power; 2^power];
+        b(small) = 1;
+        [x, state] = block(eye(2), b);
+        check(isequal(x, b) && strcmp(state.status, 'converged'));
+        check(state.direct_1 && state.exchange_count == 1 && ...
+            state.step_count == (power >= 50));
+        check(isequal(lsqnonneg(eye(2), b, quiet), b));
+        check(isequal(INV.LSQ(eye(2), b), b));
+    end
+end
+b = [1; 2; 2^50; 3; 2^-3];
+[x, state] = block(eye(5), b);
+check(isequal(x, b) && strcmp(state.status, 'converged'));
+check(state.exchange_count == 1 && state.step_count == 2);
+% Columns that share no row, solved by a factorization that mixes the...
+    % ...rows. The columns are orthogonal and the data consistent, so the...
+    % ...error of the small coordinate is its gradient over its squared...
+    % ...column norm. At every ratio the result has to pass the...
+    % ...columnwise KKT test, and that error has to stay inside the...
+    % ...allowance of the test, also where the allowance exceeds the value
+a = [3 0; 4 0; 0 5; 0 12];
+for power = [20 40 50 60]
+    for small = 1:2
+        target = [2^power; 2^power];
+        target(small) = 1;
+        columns = a(:, [small, 3-small]);
+        b = columns*target;
+        [x, state] = block(columns, b);
+        check(strcmp(state.status, 'converged') && all(x >= 0));
+        check(abs(x(3-small)/2^power-1) < 1e-15);
+        check(isequal(INV.LSQ(columns, b), x));
+        [accepted, detail] = kkt(columns, b, x);
+        check(accepted && abs(x(small)-1) <= ...
+            detail.allowance(small)/norm(columns(:, small))^2);
+    end
+end
+% Columns that share every row. An exchange frees the small coordinate...
+    % ...while its gradient exceeds the allowance. From 2^50 the gradient...
+    % ...is inside the allowance and inside its rounding bound, so the...
+    % ...coordinate stays on the bound. The stored data keep half of it at...
+    % ...2^53, where one of 2^53 + 1 and 1 - 2^53 is rounded, and nothing...
+    % ...of it from 2^54
+columns = hadamard(8);
+columns = columns(:, 1:2);
+k = 2*(8+2+2);
+for power = [20 40 50 53 54 60]
+    for small = 1:2
+        target = [2^power; 2^power];
+        target(small) = 1;
+        b = columns*target;
+        [x, state] = block(columns, b);
+        check(strcmp(state.status, 'converged') && all(x >= 0));
+        check(state.exchange_count == 1 && state.step_count == 0);
+        check(abs(x(3-small)/2^power-1) < 1e-15);
+        [accepted, detail] = kkt(columns, b, x);
+        check(accepted);
+        g = columns'*(columns*x-b);
+        if power < 50
+            check(abs(x(small)-1) <= detail.allowance(small)/8);
+        elseif power < 54
+            descent = 8-4*(power == 53);
+            bound = k*u/(1-k*u)*(abs(columns(:, small))'* ...
+                (abs(b)+abs(columns)*x));
+            check(x(small) == 0 && g(small) == -descent && descent < bound);
+            check(descent < eta*norm(columns(:, small))*norm(b));
+        else
+            check(isequal(b, columns(:, 3-small)*2^power));
+            check(x(small) == 0 && g(small) == 0);
+        end
+    end
+end
+% Twin columns that the solve cannot tell apart. The second asks on its...
+    % ...rounding bound alone, inside the allowance, and the result is...
+    % ...converged whichever twin carries the fit. From the empty start the...
+    % ...twins share the fit and the objective is that of the built-in solver
+a = [1 1 0; 0 2^-60 0; 0 0 1]; b = [1; 2^20; 2^70];
+[x, state] = block(a, b, [1; 0; 1]);
+check(strcmp(state.status, 'converged') && all(x >= 0));
+check(state.step_count > 0 && abs(x(1)+x(2)-1) <= 2^-39);
+check(abs(x(3)/2^70-1) < 1e-15);
+[x, state] = block(a, b);
+check(strcmp(state.status, 'converged') && all(x >= 0));
+check(abs(x(1)+x(2)-1) <= 2^-39 && abs(x(3)/2^70-1) < 1e-15);
+best = lsqnonneg(a, b, quiet);
+check(norm(a*x-b) <= norm(a*best-b)*(1+1e-15));
+% With small data on the third row the same gradient is beyond the...
+    % ...allowance. A twin that its solve returns at exactly zero is tested...
+    % ...like a bound coordinate, also while it is still marked free, so...
+    % ...the result is stalled, or converged with the fit on the second twin
+b = [1; 2^20; 1];
+starts = {ones(3, 1), [1; 0; 1], []};
+for k = 1:numel(starts)
+    [x, state] = block(a, b, starts{k});
+    g = a'*(a*x-b);
+    refused = strcmp(state.status, 'stalled') && x(2) == 0 && g(2) < 0;
+    resolved = strcmp(state.status, 'converged') && x(1) == 0 && ...
+        abs(x(2)-1) <= 2^-39;
+    check(all(x >= 0) && (refused || resolved));
+end
+end
+
+function block_small_compat(block)
+% Systems with a coordinate far below its neighbour converge at one single...
+    % ...step per column, whatever the start, with no more single steps than...
+    % ...columns. This checks the compatibility of the entering rule with...
+    % ...them, it does not pin the rule
+a = [1 1 0; 0 2^-60 0; 0 0 1]; b = [1; 2^20; 2^70];
+starts = {[], [1; 0; 1], ones(3, 1)};
+for k = 1:numel(starts)
+    [x, state] = block(a, b, starts{k}, 1);
+    check(strcmp(state.status, 'converged') && all(x >= 0));
+    check(state.step_count <= 3);
+    check(abs(x(1)+x(2)-1) <= 2^-39 && abs(x(3)/2^70-1) < 1e-15);
+end
+for power = [20 50 60]
+    b = [2^power; 1; 2^power; 2^-3];
+    [x, state] = block(eye(4), b, [], 1);
+    check(isequal(x, b) && strcmp(state.status, 'converged'));
+    check(state.step_count <= 4);
+end
+end
+
+function block_reentry(block)
+% A coordinate inside its allowance leaves its free set and must be able to...
+    % ...enter again onto another one. Here coordinate 1 asks with a gradient...
+    % ...far above its rounding bound and inside its allowance after the...
+    % ...first pass, and the exact answer needs it. The condition number of...
+    % ...the matrix is below 50
+a = [2 1 0 0; 1 0 -1/8 0; 0 0 1/8 0; 0 0 0 1/16];
+b = [3; -2; 3; 2^60];
+target = [1; 1; 24; 2^64];
+[x, state] = block(a, b);
+check(strcmp(state.status, 'converged') && all(x >= 0));
+check(all(abs(x./target-1) < 1e-12));
+end
+
+function block_budget_class(block)
+% An integer budget gives the result of the same double budget. Its product...
+    % ...with the number of columns is formed in double, where an integer...
+    % ...product could saturate (255 for uint8)
+a = eye(300); b = [ones(299, 1); 2^60];
+[x, state] = block(a, b, [], 1);
+[xi, statei] = block(a, b, [], uint8(1));
+check(strcmp(state.status, 'converged') && isequal(x, xi) && ...
+    isequal(state, statei));
+end
+
+function block_direct_converged(block, kkt)
+% These four systems return converged, nonnegative results accepted by the...
+    % ...columnwise KKT test
+[ak, bk] = kernel_system();
+systems = {ak, bk; [2 1 0 0; 1 0 -1/8 0; 0 0 1/8 0; 0 0 0 1/16], ...
+    [3; -2; 3; 2^60]; [1 1 0; 0 2^-60 0; 0 0 1], [1; 2^20; 2^70]; ...
+    eye(5), [1; 2; 2^50; 3; 2^-3]};
+for k = 1:size(systems, 1)
+    [x, state] = block(systems{k, 1}, systems{k, 2});
+    check(strcmp(state.status, 'converged') && all(x >= 0));
+    check(kkt(systems{k, 1}, systems{k, 2}, x));
+end
+end
+
+function lsq_starts()
+% The non-neg solve of the public entry checks its start and does not use it
+rng(78, 'twister');
+a = randn(9, 4); b = randn(9, 1);
+x = INV.LSQ(a, b);
+check(isequal(INV.LSQ(a, b, -ones(4, 1)), x));
+check(isequal(INV.LSQ(a, b, [1; -2; 0; 3]), x) && isequal(INV.LSQ(a, b, x), x));
+expect(@() INV.LSQ(a, b, ones(3, 1)), 'sootMosaic:LSQ:Start');
+expect(@() INV.LSQ(a, b, ones(1, 4)), 'sootMosaic:LSQ:Start');
+expect(@() INV.LSQ(a, b, [1; NaN; 1; 1]), 'sootMosaic:LSQ:Start');
+end
+
+function [a, b] = kernel_system()
+% Smoothing kernel with weak difference rows and two noisy peaks
+n = 40;
+grid_1 = (1:n)';
+kernel = exp(-.5*((grid_1-grid_1')/4).^2);
+a = [kernel; 1e-9*full(INV.TIKHONOV_LPR(1, n))];
+truth = max(0, 1-abs(grid_1-12)/5)+2*max(0, 1-abs(grid_1-28)/3);
+rng(76, 'twister');
+b = [kernel*truth+1e-3*randn(n, 1); zeros(size(a, 1)-n, 1)];
 end
 
 function [a, b, target] = hadamard_system()

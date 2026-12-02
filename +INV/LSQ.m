@@ -27,6 +27,11 @@ function [x, d, info] = LSQ(a, b, xi, solver)
 % Modified 19 Nov 2026: optimality checks every strictly positive coordinate.
 % Modified 26 Nov 2026: solve, retry and acceptance run in lsq_admit,...
 %     ...with a columnwise KKT test where the relative gradient test refuses.
+% Modified 1 Dec 2026: the first non-neg candidate comes from lsq_block. A...
+%     ...solve that did not converge gives no candidate. The built-in...
+%     ...active-set solver stays the retry of every solver, with the...
+%     ...warning sootMosaic:LSQ:Retry where it follows a non-neg solve...
+%     ...without an admitted candidate.
 
 if nargin < 3, xi = []; end
 if nargin < 4 || isempty(solver), solver = 'non-neg'; end
@@ -57,9 +62,9 @@ if strcmp(solver, 'algebraic')
     x = a\b;
     d = a\eye(size(a, 1));
 else
-    retry = @() lsqnonneg(full(a), b, optimset('Display', 'off'));
+    retry = @() builtin_solve(a, b, strcmp(solver, 'non-neg'));
     if strcmp(solver, 'non-neg')
-        first = retry;
+        first = @() block_solve(a, b);
     else
         if isempty(xi), xi = a\b; end
         xi = max(xi, 0);
@@ -73,6 +78,24 @@ else
 end
 info = struct('active_share_1', mean(x <= 0), ...
     'optimality_1', optimality(a, b, x));
+end
+
+function x = block_solve(a, b)
+% First non-neg candidate. Any status of lsq_block other than converged...
+    % ...(step-limit, stalled, numerical) gives an empty candidate, which...
+    % ...the relative gradient test refuses, so the retry follows
+[x, state] = lsq_block(a, b);
+if ~strcmp(state.status, 'converged'), x = []; end
+end
+
+function x = builtin_solve(a, b, notice)
+% Built-in active-set solve. Where it follows a non-neg solve without an...
+    % ...admitted candidate it raises the warning sootMosaic:LSQ:Retry first
+if notice
+    warning('sootMosaic:LSQ:Retry', ...
+        'First nonnegative solve refused, built-in solver follows.');
+end
+x = lsqnonneg(full(a), b, optimset('Display', 'off'));
 end
 
 function value = optimality(a, b, x)

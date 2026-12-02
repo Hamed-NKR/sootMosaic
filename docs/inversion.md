@@ -529,7 +529,7 @@ Each file is under `+INV/`. Function help gives the arguments and units.
 | --- | --- |
 | `TIKHONOV.m` | Nonnegative regularized distributions and explicit solve stages |
 | `TIKHONOV_LPR.m` | Difference penalties on full and partial grids |
-| `LSQ.m` | Weighted least-squares solves, with the two acceptance tests of a nonnegative solve (`DEFAULTS.md` section 8) |
+| `LSQ.m` | Weighted least-squares solves, with the two-phase nonnegative solve and its two acceptance tests (`DEFAULTS.md` section 8) |
 | `EXP_DIST.m` | Distributions with an exponential distance prior |
 | `EXP_DIST_LPR.m` | Exponential distance covariance factors |
 | `TWOMEY.m` | Multiplicative inversion cross-check |
