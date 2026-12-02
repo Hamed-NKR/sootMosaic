@@ -1954,7 +1954,26 @@ inputs or settings stops a
 resume or a later stage. Files are named by a digest of the sweep key and the
 stage and are written under a temporary name and then moved into place. The
 draws of every sweep are also saved after each block under the same binding,
-so an interrupted campaign continues from its last finished block.
+so an interrupted campaign continues from its last finished block. With
+run.checkpoint true, each finished inversion of the 2D stage that builds its
+own kernel (nominal and family solutions, grid checks, refinements, outer
+draws, sensitivity rows without a prebuilt kernel and the initial solves of
+the paired stage) is also saved under checkpoints/solves of the output
+folder, one file per distinct key named by its first 32 hexadecimal digits.
+The key is the SHA-256 of the store binding (the dependency digest and the
+configuration digest of the procedure), the setup with its grid, the kernel
+draw, the variance model, the family, the mode and the resolved configuration
+with paths reduced to their file names, the fields of every structure in
+sorted order. Reuse after moving folders therefore holds only where the
+configuration digest of the procedure is unchanged as well. Each file carries
+a digest of its content. A resume reads these files back. A file that cannot
+be loaded, lacks its fields, holds another key, was saved by another MATLAB
+version or does not match its digest is solved again and overwritten. A
+failed save stops the run. Publication is not synchronized,
+so concurrent access by two processes to one output folder can cost a
+recomputation or end a run with the storage error when the replacement of a
+file fails. A key collision cannot give a wrong result. The counts of the
+result are those of one process and cover these calls only.
 
 Outputs. `outputs.validation_conditions` limits the validation file to the
 listed conditions, and `outputs.private_file` names the file with every

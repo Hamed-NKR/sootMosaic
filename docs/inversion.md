@@ -376,8 +376,23 @@ The stand-ins for values the instrument record does not hold are listed in
 `config/main_inv/DEFAULTS.md`, section 18.
 
 `opts.Stage` starts at a later stage from the checkpoints, `opts.RunKeys`
-selects sweeps and `opts.Resume` reuses finished campaigns and the saved
-draws of an interrupted one. A checkpoint is bound
+selects sweeps and `opts.Resume` reuses finished campaigns, the saved
+draws of an interrupted one and the finished inversions of the 2D stage.
+With `run.checkpoint` true, each inversion that builds its own kernel (the
+nominal and family solutions, grid checks, refinements, outer draws, the
+sensitivity rows without a prebuilt kernel and the initial solves of the
+paired stage) is saved as one file under `checkpoints/solves` of the output
+folder, named by the first 32 hexadecimal digits of the key. The key covers
+the store binding (the dependency digest and the configuration digest of the
+procedure), the setup, the draws, the variance model, the family, the mode
+and the resolved configuration with paths reduced to their file names. Reuse
+after moving folders therefore holds only where the configuration digest of
+the procedure is unchanged as well. Each file carries a digest of its
+content. A file that cannot be read, holds another key, was saved by another
+MATLAB version or does not match its digest is solved again and overwritten.
+A failed save stops the run. `metadata.solve_store` of the result counts the
+inversions read back, computed and found unreadable, for these calls only.
+A checkpoint is bound
 to the code, the procedure, the resolved inputs and the draw plan, and one of
 other inputs stops the run. `opts.GateRecord` passes the gate record of the
 validation suite to the release check, and `opts.Release` asks for a

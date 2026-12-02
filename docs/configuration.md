@@ -186,7 +186,7 @@ choice uses direct raster rendering.
 | `tandem.direct.points_per_decade`, `tandem.direct.prior_families` | Configuration | Resolution and prior families of the direct (rho, dm) grid |
 | `tandem.paired.replicates` | Configuration | Paired replicates of the variant difference, doubled until its variance settles |
 | `uncertainty.kernel_term_ranges` | Configuration, campaign | List of drawn kernel terms. Fields are `field`, `level` (`campaign`, `sweep`, `step` or `scan`), `distribution` (`uniform`, `normal`, `truncated_normal`, `trapezoid`, `cpc_deficit` or `mode_triangle`) and `parameters`. The DMA sheath and aerosol flow scales, `tau_s_s` and `delay_offset_s` take a bounded distribution only |
-| `run.checkpoint` | Configuration | Checkpoint per sweep and stage, bound to the code, procedure, inputs and draw plan |
+| `run.checkpoint` | Configuration | Checkpoint per sweep and stage, bound to the code, procedure, inputs and draw plan. When true it also saves each finished 2D inversion that builds its own kernel, one file per distinct key under `checkpoints/solves`, named by the first 32 hexadecimal digits of the key. A failed save stops the run |
 | `outputs.validation_conditions`, `outputs.private_file` | Campaign | Conditions written to the validation file and the name of the file with every condition |
 
 `opts.RequiredPaths` lists required input keys for the calling stage.
