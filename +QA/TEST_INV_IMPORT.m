@@ -35,7 +35,7 @@ tests = {@smps_headers, @variable_window, @impactor_missing, ...
     @counting_sources, @polarity_signs, @voltage_holds, @counter_range, ...
     @route_b_efficiency, @scan_modes, @scan_clock, @export_convention, ...
     @slow_ramp, @route_b_axis, @three_segments, @bound_loading, ...
-    @laminar_window, @split_flow_delay, @bounded_terms};
+    @laminar_window, @split_flow_delay, @split_derived, @bounded_terms};
 names = {'SMPS labels and shifts', '235-channel variable window', ...
     'impactor availability', 'reduced quantities and flags', ...
     'weight and resolution refusals', 'dilution once and missing factor', ...
@@ -60,6 +60,7 @@ names = {'SMPS labels and shifts', '235-channel variable window', ...
     'uncovered response bound at loading', ...
     'laminar window against trajectory lags', ...
     'split-flow delay of the counter tube', ...
+    'tube before the tee from the recorded tube length', ...
     'bounded draw terms at loading and in the envelope'};
 pass = false(size(tests));
 for k = 1:numel(tests)
@@ -1390,7 +1391,8 @@ end
         % Refusals, segments that do not sum to the recorded tube, one...
         %     ...segment alone, no bore and no recorded tube
         [scan, c] = split_fixture(29, 12, 0.483);
-        expect(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', 'sum to');
+        expect_exact(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', ...
+            'The tube segments of dma_scan sum to 41 cm, the recorded tube is 42 cm.');
         [scan, c] = split_fixture(29, 13.4, 0.483);
         check(isfinite(INV.OBSERVATION(scan, c).delay_s));
         [scan, c] = split_fixture(29, 13, 0.483);
@@ -1405,6 +1407,157 @@ end
         [path, dbcfg] = database_fixture('tube');
         r = INV.READ_SMPS_DB(path, dbcfg);
         near(r.scans{1}.data.scan.tube_length_cm, 30);
+    end
+
+    function split_derived()
+        % With dma_scan.tee_length_cm alone the tube before the tee is the...
+        %     ...recorded tube length less the tee length. At a bore of 0.483...
+        %     ...cm, 0.6 and 0.3 L/min, a recorded tube of 34 cm has 21 cm...
+        %     ...before the tee. The whole tube at the counter flow takes...
+        %     ...0.622964 s, the 21 cm add 0.384772 s, and the two parts at...
+        %     ...their flows take 1.007736 s. At 44 cm the values are 31 cm,...
+        %     ...0.806189 s, 0.567997 s and 1.374186 s
+        expected = [34, 0.21, 0.622964, 0.384772, 1.007736, 0.377036; ...
+            44, 0.31, 0.806189, 0.567997, 1.374186, 0.193811];
+        for j = 1:size(expected, 1)
+            [scan, c] = derived_fixture(expected(j, 1));
+            o = INV.OBSERVATION(scan, c);
+            f = o.split_flow;
+            check(f.configured && f.derived);
+            near(f.classifier_tee_m, expected(j, 2));
+            near(f.tee_counter_m, 0.13);
+            check(abs(f.counter_transit_s-expected(j, 3)) < 5e-7 && ...
+                abs(f.delay_s-expected(j, 4)) < 5e-7 && ...
+                abs(f.tube_transit_s-expected(j, 5)) < 5e-7 && ...
+                abs(f.counter_part_s-expected(j, 6)) < 5e-7);
+            relative(o.delay_s, 1+f.delay_s, 1e-14);
+        end
+        % At the recorded 42 cm of the explicit segments the observation is...
+        %     ...the same, and only the mode differs
+        [scan, c] = derived_fixture(42);
+        o = INV.OBSERVATION(scan, c);
+        [scan, c] = split_fixture(29, 13, 0.483);
+        explicit = INV.OBSERVATION(scan, c);
+        check(isequal(o.classifier_time_s, explicit.classifier_time_s) && ...
+            isequal(o.voltage_v, explicit.voltage_v) && ...
+            isequal(o.record_bins, explicit.record_bins) && ...
+            o.split_flow.derived && ~explicit.split_flow.derived);
+        % A recorded tube as long as the tee keeps the recorded delay, a...
+        %     ...shorter one stops
+        [scan, c] = derived_fixture(13);
+        o = INV.OBSERVATION(scan, c);
+        check(o.split_flow.classifier_tee_m == 0 && ...
+            o.split_flow.delay_s == 0 && o.delay_s == 1);
+        [scan, c] = derived_fixture(12);
+        expect(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', 'shorter');
+        % Refusals, no recorded tube, a negative tee, a bad bore, no counter...
+        %     ...inlet flow and a split length without a tee length
+        [scan, c] = derived_fixture(NaN);
+        expect(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', ...
+            'tube_length_cm');
+        [scan, c] = derived_fixture(34);
+        bare = scan; bare.data.scan = rmfield(bare.data.scan, 'tube_length_cm');
+        expect(@() INV.OBSERVATION(bare, c), 'OBSERVATION:SplitDelay', ...
+            'tube_length_cm');
+        c.dma_scan.tee_length_cm = -1;
+        expect(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', ...
+            'not negative');
+        [scan, c] = derived_fixture(34);
+        c.dma_scan.split_bore_cm = 0;
+        expect(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', 'bore');
+        c.dma_scan.split_bore_cm = [1, 1];
+        expect(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', 'bore');
+        [scan, ~] = derived_fixture(34);
+        scan.data.scan = rmfield(scan.data.scan, 'counter_inlet_flow_lpm');
+        c = UTILS.LOAD_MAIN_INV_CONFIG(config_file, scan.data);
+        c.mode = 'smps_1d'; c.smps_1d.route = 'A';
+        c = plug_settings(c);
+        c.uncertainty.kernel_term_ranges = {};
+        c.scan_response.enabled = false;
+        c.dma_scan.split_length_cm = [];
+        c.dma_scan.tee_length_cm = 13;
+        c.dma_scan.split_bore_cm = 0.483;
+        expect(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', 'flows');
+        [scan, c] = split_fixture(29, 13, 0.483);
+        c.dma_scan.tee_length_cm = [];
+        expect_exact(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', ...
+            ['Set dma_scan.tee_length_cm, alone or with ' ...
+            'dma_scan.split_length_cm. A split length needs both.']);
+        % Integer-class entries are read as doubles, a zero tee length puts...
+        %     ...the whole recorded tube before the tee
+        [scan, c] = derived_fixture(34);
+        scan.data.scan.tube_length_cm = uint8(34);
+        c.dma_scan.tee_length_cm = int8(13);
+        o = INV.OBSERVATION(scan, c);
+        check(isa(o.split_flow.classifier_tee_m, 'double') && ...
+            o.split_flow.classifier_tee_m == 0.21);
+        [scan, c] = derived_fixture(34);
+        c.dma_scan.tee_length_cm = 0;
+        o = INV.OBSERVATION(scan, c);
+        check(o.split_flow.classifier_tee_m == 0.34 && ...
+            o.split_flow.tee_counter_m == 0);
+        % Both lengths set, the sum may differ from the recorded tube by 0.5...
+        %     ...cm at most, and the checks run in their order
+        [scan, c] = split_fixture(29, 13.5, 0.483);
+        check(isfinite(INV.OBSERVATION(scan, c).delay_s));
+        [scan, c] = split_fixture(29, 13.6, 0.483);
+        expect_exact(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', ...
+            'The tube segments of dma_scan sum to 42.6 cm, the recorded tube is 42 cm.');
+        [scan, c] = derived_fixture(12);
+        expect_exact(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', ...
+            'The recorded tube of 12 cm is shorter than dma_scan.tee_length_cm of 13 cm.');
+        [scan, c] = split_fixture(0, 0, 0.483);
+        scan.data.scan.tube_length_cm = -0.1;
+        expect_exact(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', ...
+            ['The split-flow delay needs the recorded tube_length_cm of the ' ...
+            'scan, a real finite scalar that is not negative.']);
+        [scan, c] = split_fixture(29, 13, 0.483);
+        c.dma_scan.split_length_cm = -1;
+        c.dma_scan.split_bore_cm = [];
+        expect_exact(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', ...
+            'dma_scan.split_length_cm must be a real finite scalar that is not negative.');
+        c.dma_scan.split_length_cm = 29;
+        expect_exact(@() INV.OBSERVATION(scan, c), 'OBSERVATION:SplitDelay', ...
+            ['The split-flow delay needs dma_scan.split_bore_cm, a real ' ...
+            'finite positive scalar.']);
+        % Each input of the tube delay is checked alone, so a structure, a...
+        %     ...text, an empty value, a complex value and a vector refuse...
+        %     ...with the flow message
+        [hist, restore] = private_copy('scan_history'); %#ok<ASGLU>
+        t = struct('classifier_tee_m', 0.21, 'tee_counter_m', 0.13, ...
+            'bore_m', 0.00483, 'aerosol_m3_s', 5e-6, 'counter_m3_s', 1e-5);
+        check(isfinite(hist('tube_delay', t, 'QA').extra_s));
+        for bad = {struct(), 'ab', [], 1+1i, [1e-5, 1e-5]}
+            for field = {'aerosol_m3_s', 'counter_m3_s', 'bore_m', ...
+                    'classifier_tee_m'}
+                u = t;
+                u.(field{1}) = bad{1};
+                expect_exact(@() hist('tube_delay', u, 'QA'), 'QA:SplitDelay', ...
+                    ['The split-flow delay needs nonnegative tube lengths, a ' ...
+                    'positive bore and both flows.']);
+            end
+        end
+        % An integer class on one input leaves the others as they are
+        u = t;
+        u.classifier_tee_m = uint8(0);
+        made = hist('tube_delay', u, 'QA');
+        check(made.extra_s == 0 && abs(made.tube_transit_s- ...
+            pi*0.00483^2/4*0.13/1e-5) < 1e-12 && ...
+            abs(made.counter_transit_s-made.tube_transit_s) < 1e-12);
+        u = t;
+        u.classifier_tee_m = int8(1);
+        u.tee_counter_m = uint8(0);
+        made = hist('tube_delay', u, 'QA');
+        check(abs(made.counter_transit_s-pi*0.00483^2/4/1e-5) < 1e-12 && ...
+            abs(made.extra_s-pi*0.00483^2/4*(1/5e-6-1/1e-5)) < 1e-12);
+    end
+
+    function [scan, c] = derived_fixture(tube_cm)
+        % Split fixture with the tube before the tee left empty and the...
+        %     ...given recorded tube (cm)
+        [scan, c] = split_fixture(29, 13, 0.483);
+        c.dma_scan.split_length_cm = [];
+        scan.data.scan.tube_length_cm = tube_cm;
     end
 
     function bounded_terms()
@@ -1643,6 +1796,22 @@ end
     function near(a, b)
         check(isequal(size(a), size(b)) && ...
             all(abs(a(:)-b(:)) <= 1e-12 * max(1, max(abs(b(:))))));
+    end
+
+    function expect_exact(action, suffix, message)
+        % Same as expect, with the whole message required
+        caught = ''; text = '';
+        try
+            action();
+        catch err
+            caught = err.identifier;
+            text = err.message;
+        end
+        if ~strcmp(caught, ['sootMosaic:' suffix]) || ~strcmp(text, message)
+            error('sootMosaic:QA:InvImportFailed', ...
+                'Expected sootMosaic:%s (%s); got %s: %s', ...
+                suffix, message, caught, text);
+        end
     end
 
     function expect(action, suffix, detail)

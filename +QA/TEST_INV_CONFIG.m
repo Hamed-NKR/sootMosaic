@@ -29,6 +29,7 @@ names = {'example without a local file', 'dictionary coverage both ways', ...
     'legacy INV stage refusal', 'selector local overlay and explicit path', ...
     'grid rule and fixture exception', 'registry marker and strict completion', ...
     'impactor registry and SI range', 'array segment conversion', ...
+    'sample tube kind and description, empty split length', ...
     'inversion grid and report defaults', 'registry dictionary coverage', ...
     'provenance digests', 'invalid source types and campaign shape', ...
     'dictionary defaults without extends', 'soot_fit mode sets as a list', ...
@@ -316,6 +317,32 @@ switch index
         near(tube.bore_mm, .005);
         near(tube.flow_lpm, 5e-6);
     case 23
+        values.penetration.tubes = {struct('id', 'synthetic', ...
+            'length_m', .35, 'bore_mm', 5, 'flow_lpm', .3, ...
+            'scan_kind', 'sweep', 'description', 'synthetic plumbing')};
+        reasons.penetration.tubes = 'Synthetic plumbing';
+        campaign = campaign_table(folder, values, reasons);
+        cfg = load_config(example, data, campaign, opts);
+        tube = cfg.si.penetration.tubes{1};
+        near(tube.length_m, .35);
+        near(tube.bore_mm, .005);
+        near(tube.flow_lpm, 5e-6);
+        check(strcmp(tube.scan_kind, 'sweep') && ...
+            strcmp(tube.description, 'synthetic plumbing'));
+        values.penetration.tubes{1}.scan_kind = 'other';
+        campaign = campaign_table(folder, values, reasons);
+        fails(@() load_config(example, data, campaign, opts), ...
+            'sootMosaic:LOAD_MAIN_INV_CONFIG:InvalidSource');
+        % An empty split length beside a tee length reads as empty
+        file = fullfile(opts.ConfigDirectory, 'empty_split.json');
+        fid = fopen(file, 'w');
+        fprintf(fid, ['{"extends": "main_inv_config.example.json", ' ...
+            '"dma_scan": {"split_length_cm": null}}']);
+        fclose(fid);
+        cfg = load_config(file, struct(), struct(), opts);
+        check(isempty(cfg.dma_scan.split_length_cm) && ...
+            cfg.dma_scan.tee_length_cm == 13);
+    case 24
         cfg = load_config(example, data, campaign, opts);
         check(strcmp(cfg.inversion.lambda_selection, 'evidence_marginal'));
         check(cfg.inversion.lambda_grid.n == 111);
@@ -331,7 +358,7 @@ switch index
         check(cfg.moments.withhold_structured_intervals);
         check(cfg.diagnostics.predictive_replicates >= 2000);
         check(isempty(cfg.cpc.unity_bound_max_deficit) && isempty(cfg.calibration.k_dm.uncertainty));
-    case 24
+    case 25
         rows = read_rows(fullfile(opts.RegistryDirectory, 'instruments.keys.json'));
         known = cellfun(@(r) r.path, rows, 'UniformOutput', false);
         paths = {};
@@ -341,7 +368,7 @@ switch index
         end
         check_paths(paths, known);
         check(all(ismember(known, paths)));
-    case 25
+    case 26
         cfg = load_config(example, data, campaign, opts);
         check(~isempty(cfg.registry_source.instruments.dictionary.file));
         if usejava('jvm')
@@ -350,7 +377,7 @@ switch index
             check(numel(cfg.registry_source.charging.files(1).sha256) == 64);
             check(numel(cfg.model_source.sha256) == 64);
         end
-    case 26
+    case 27
         data.scan.delay_s = 'invalid';
         fails(@() load_config(example, data, campaign, opts), ...
             'sootMosaic:LOAD_MAIN_INV_CONFIG:InvalidSource');
@@ -358,14 +385,14 @@ switch index
         campaign = [campaign; campaign];
         fails(@() load_config(example, struct(), campaign, opts), ...
             'sootMosaic:LOAD_MAIN_INV_CONFIG:InvalidCampaign');
-    case 27
+    case 28
         file = fullfile(opts.ConfigDirectory, 'minimal.json');
         write_json(file, struct('config_version', 1));
         cfg = load_config(file, data, campaign, opts);
         check(strcmp(cfg.mode, 'tandem'));
         check(isempty(cfg.calibration.k_dm.uncertainty));
         check(cfg.report.d_cap_nm == 1400);
-    case 28
+    case 29
         cfg = load_config(example, data, campaign, opts);
         check(strcmp(cfg.cpc.efficiency_model, 'unity'));
         sets = cfg.si.cpc.soot_fit.mode_sets;
@@ -404,7 +431,7 @@ switch index
         clear cleanup
         fails(@() load_config(file, data, campaign, opts), ...
             'sootMosaic:CONFIG_READ:InvalidName');
-    case 29
+    case 30
         % The retired share key is refused by name with the key that...
             % ...replaces it, with or without Strict, an explicit null...
             % ...included, and its value never reaches the new key
