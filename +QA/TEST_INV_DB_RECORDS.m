@@ -22,11 +22,12 @@ cfg.inputs.database_reader = 'csv';
 cfg.inputs.csv_fallback_dir = folder;
 write_fixture(folder);
 tests = {@trailing_separator, @incomplete_records, @record_selection, ...
-    @selection_keeps_timing, @detector_mode, @detector_mode_sources, ...
-    @live_time_exposure, @dead_time_refusals};
+    @selection_keeps_timing, @selection_matches_whole, @detector_mode, ...
+    @detector_mode_sources, @live_time_exposure, @dead_time_refusals};
 names = {'Trailing separator and unit-specific tUp', ...
     'Empty, short and unequal records to X6', ...
     'Record id selection', 'Selection leaves the timing units unchanged', ...
+    'Selected read equals the same records of the whole read', ...
     'Detector mode copied from the run header', ...
     'Detector mode from campaign, data or configuration', ...
     'Live time from microsecond dead time', ...
@@ -144,6 +145,84 @@ end
         check(isscalar(r.excluded) && r.excluded.expected_length == 4);
         c.inputs.record_ids = [];
         expect(@() INV.READ_SMPS_DB('', c), 'READ_SMPS_DB:UndocumentedBlob');
+    end
+
+    function selection_matches_whole()
+        % A selected read gives the records of the whole read, whichever...
+        %     ...records give the timing units of an incomplete one
+        stock = {folder};
+        sets = {{1, 3, [3 6], [1 2 3 4 5 6]}};
+        % Siblings of the run disagree on the unit, no unit is known
+        d = edited('sib_disagree', {2, 'tLow', 0.02; 2, 'tUp', 0.08; ...
+            2, 'tHigh', 0.02; 2, 'tDown', 0.04; 3, 'countsData', ''; ...
+            3, 'deadTimeData', ''});
+        stock{end+1} = d;
+        sets{end+1} = {3, 4, [4 5], [3 5 6]};
+        % No complete record in the run, the complete records of the...
+        %     ...database agree on the unit
+        d = edited('db_agree', {1, 'countsData', '1,3'; ...
+            1, 'deadTimeData', '0,1'; 2, 'countsData', '2'; ...
+            2, 'deadTimeData', '0'});
+        stock{end+1} = d;
+        sets{end+1} = {1, 3, [1 4], [2 3 5 6]};
+        % No complete record in the run, the complete records of the...
+        %     ...database disagree on the unit
+        d = edited('db_disagree', {1, 'countsData', ''; 1, 'deadTimeData', ''; ...
+            2, 'countsData', ''; 2, 'deadTimeData', ''; ...
+            3, 'countsData', ''; 3, 'deadTimeData', ''; 5, 'parentId', 2; ...
+            5, 'countsData', '1,2,3,4'; 5, 'deadTimeData', '0,1,0,2'});
+        stock{end+1} = d;
+        sets{end+1} = {1, 3, [2 4], [1 2 3 4 5 6]};
+        for j = 1:numel(stock)
+            whole = INV.READ_SMPS_DB('', with_dir(cfg, stock{j}));
+            for ids = sets{j}
+                c = with_dir(cfg, stock{j});
+                c.inputs.record_ids = ids{1};
+                r = INV.READ_SMPS_DB('', c);
+                check(same_records(whole, r, ids{1}));
+            end
+        end
+        % An unreadable record of another run, or one without a readable...
+        %     ...run, does not stop a read of the others
+        whole = INV.READ_SMPS_DB('', cfg);
+        for d = {edited('other_run', {6, 'countsData', '2,x'}), ...
+                edited('no_run', {6, 'parentId', 'x'})}
+            for ids = {3, [3 4], [1 2 5]}
+                c = with_dir(cfg, d{1});
+                c.inputs.record_ids = ids{1};
+                check(same_records(whole, INV.READ_SMPS_DB('', c), ids{1}));
+            end
+        end
+        % A selected record that cannot be read stops the read
+        c = with_dir(cfg, edited('selected_broken', {2, 'countsData', '2,x'}));
+        for ids = {2, [3 2], [1 2 3 4 5 6], []}
+            c.inputs.record_ids = ids{1};
+            expect(@() INV.READ_SMPS_DB('', c), 'READ_SMPS_DB:UndocumentedBlob');
+        end
+        % Of two selected records that cannot be read, the one earlier in...
+        %     ...the database stops the read, whatever the order of the ids
+        c = with_dir(cfg, edited('two_broken', {2, 'countsData', '2,x'; ...
+            4, 'deadTimeData', '0,x'}));
+        for ids = {[2 4], [4 2]}
+            c.inputs.record_ids = ids{1};
+            expect(@() INV.READ_SMPS_DB('', c), ...
+                'READ_SMPS_DB:UndocumentedBlob', 'countsData');
+        end
+        % A record that cannot be read is reported before a refusal of an...
+        %     ...earlier selected record
+        c = with_dir(cfg, edited('refusal_first', {1, 'timeDelayAdjustment', ...
+            0.1; 2, 'countsData', '2,x'}));
+        c.inputs.record_ids = [1 2];
+        expect(@() INV.READ_SMPS_DB('', c), ...
+            'READ_SMPS_DB:UndocumentedBlob', 'countsData');
+        c.inputs.record_ids = 1;
+        expect(@() INV.READ_SMPS_DB('', c), 'READ_SMPS_DB:DelayAdjustment');
+    end
+
+    function out = edited(name, edits)
+        out = fullfile(folder, name);
+        mkdir(out);
+        write_fixture(out, '1,3,5,7,', edits);
     end
 
     function detector_mode()
@@ -277,10 +356,11 @@ end
     end
 end
 
-function write_fixture(folder, first_counts)
+function write_fixture(folder, first_counts, edits)
 % Three synthetic tables. Records 1 to 5 belong to run 1 with tUp in ms,...
     % ...record 6 belongs to run 2 with tUp in seconds
 if nargin < 2, first_counts = '1,3,5,7,'; end
+if nargin < 3, edits = cell(0, 3); end
 data_names = {'id', 'timestamp', 'dataIndex', 'parentId', 'tLow', 'tUp', ...
     'tHigh', 'tDown', 'vLow', 'vHigh', 'purgeTime', 'samplesPerSecond', ...
     'sheathFlow', 'aerosolFlow', 'gasTemperature', 'gasPressure', ...
@@ -318,6 +398,10 @@ device_names = {'id', 'parentId', 'model', 'dmaModel', 'cpcModel', ...
     'neutralizerModel', 'impactorModel'};
 device = {{1, 1, '3082', '3081', '3789', '3088', ''}; ...
     {2, 2, '3082', '3081', '3789', '3088', ''}};
+% Values replaced after the rows are built, as record id, column and value
+for e = 1:size(edits, 1)
+    rows{edits{e, 1}}{strcmp(data_names, edits{e, 2})} = edits{e, 3};
+end
 write_table(fullfile(folder, 'CatenaDataRecord.csv'), data_names, rows);
 write_table(fullfile(folder, 'CatenaHeaderRecord.csv'), head_names, head);
 write_table(fullfile(folder, 'CatenaDeviceRecord.csv'), device_names, device);
@@ -342,17 +426,34 @@ closer = onCleanup(@() fclose(fid));
 fwrite(fid, [strjoin(lines, newline) newline], 'char');
 end
 
+function c = with_dir(c, folder)
+c.inputs.csv_fallback_dir = folder;
+end
+
+function same = same_records(whole, part, ids)
+% The records of a selected read against the same ids in the whole read
+scan_ids = cellfun(@(s) s.record_id, whole.scans);
+a = whole.scans(ismember(scan_ids, ids));
+b = part.scans;
+x = whole.excluded(ismember([whole.excluded.record_id], ids));
+y = part.excluded;
+same = numel(a) == numel(b) && numel(x) == numel(y) && ...
+    (isempty(a) || isequaln(a(:), b(:))) && ...
+    (isempty(x) || isequaln(x(:), y(:)));
+end
+
 function near(actual, expected)
 check(isequal(size(actual), size(expected)) && ...
     all(abs(actual(:)-expected(:)) <= 1e-12*max(1, abs(expected(:)))));
 end
 
-function expect(fun, identifier)
+function expect(fun, identifier, text)
 caught = false;
 try
     fun();
 catch err
     caught = strcmp(err.identifier, ['sootMosaic:' identifier]);
+    if nargin > 2, caught = caught && contains(err.message, text); end
 end
 check(caught);
 end
