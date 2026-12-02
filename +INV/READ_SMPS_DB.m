@@ -6,7 +6,7 @@ function result = READ_SMPS_DB(file, cfg)
 %     file: Database file, unused for the configured csv fallback
 %     cfg: Resolved import configuration from LOAD_MAIN_INV_CONFIG....
 %         ...inputs.record_ids limits the returned records to the listed ids, the...
-%         ...timing units still use every complete record. si.geometry and...
+%         ...timing units do not depend on the selection. si.geometry and...
 %         ...instruments.dma give the column of the transit time
 % ----------------------------------------------------------------------- %
 %
@@ -210,17 +210,15 @@ explicit = isfield(cfg.inputs, 'record_ids') && ~isempty(cfg.inputs.record_ids);
 parsed = cell(numel(records{1}), 1);
 scales = struct('parent', num2cell(NaN(numel(records{1}), 1)), ...
     'scale', num2cell(NaN(numel(records{1}), 1)));
-% Every record gives timing evidence, so the units of a selected record do...
-    % ...not depend on which records are selected. Records that are not...
-    % ...selected and cannot be read are skipped here, those of another...
-    % ...scan mode included
-for k = 1:numel(records{1})
-    try
-        p = parse_record(records{1}{k});
-    catch err
-        if ismember(k, wanted), rethrow(err); end
-        continue
-    end
+% The units of a selected record do not depend on which records are...
+    % ...selected. Timing evidence of the other records is read only when a...
+    % ...selected record is incomplete and needs it. Records that are not...
+    % ...selected and cannot be read are skipped, those of another scan mode...
+    % ...included
+tried = false(numel(records{1}), 1);
+for k = wanted(:)'
+    tried(k) = true;
+    p = parse_record(records{1}{k});
     if isempty(p), continue; end
     if p.complete
         scales(k) = struct('parent', p.parent, 'scale', p.scale);
@@ -279,6 +277,12 @@ for k = wanted(:)'
         result.scans{end+1, 1} = scan;
         continue
     end
+    [parsed, scales, tried] = read_timing(records{1}, parsed, scales, ...
+        tried, parent);
+    if ~any([scales.parent] == parent & ~isnan([scales.scale]))
+        [parsed, scales, tried] = read_timing(records{1}, parsed, scales, ...
+            tried, NaN);
+    end
     scale = known_scale(scales, parent);
     expected = NaN;
     if isfinite(scale)
@@ -309,6 +313,32 @@ for k = wanted(:)'
     entry.scan = scan;
     entry.scan_mode = 'wide_range';
     result.excluded(end+1) = entry;
+end
+end
+
+function [parsed, scales, tried] = read_timing(data_records, parsed, ...
+        scales, tried, parent)
+% Parse the records not read yet, those of one run or all when parent is NaN
+for k = find(~tried)'
+    if ~isnan(parent)
+        try
+            same = numeric(data_records{k}.parentId) == parent;
+        catch
+            same = false;
+        end
+        if ~same, continue, end
+    end
+    tried(k) = true;
+    try
+        p = parse_record(data_records{k});
+    catch
+        continue
+    end
+    if isempty(p), continue; end
+    if p.complete
+        scales(k) = struct('parent', p.parent, 'scale', p.scale);
+    end
+    parsed{k} = p;
 end
 end
 
