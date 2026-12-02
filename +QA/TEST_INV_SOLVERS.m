@@ -5,9 +5,9 @@ function report = TEST_INV_SOLVERS()
 % Outputs:
 %     report: One name and pass flag per case. Failures raise...
 %         ...sootMosaic:QA:InvSolversFailed. Random cases use fixed seeds.
-%         ...The private KKT checker, solve sequence and block-exchange...
-%         ...solver of INV.LSQ are tested through copies in a temporary...
-%         ...folder, removed afterwards
+%         ...The private KKT checker, solve sequence, acceptance measure...
+%         ...and block-exchange solver of INV.LSQ are tested through...
+%         ...copies in a temporary folder, removed afterwards
 % ----------------------------------------------------------------------- %
 % Method: Sipkens et al. (2020, part II, Eqs. 26, 38, 42-46);
 %     ...Huckle and Sedlacek (2012, Eqs. 1-2); Twomey (1975, Eq. 7);
@@ -22,6 +22,7 @@ remove_folder = onCleanup(@() remove_copies(folder));
 kkt = private_function('lsq_kkt', folder);
 admit = private_function('lsq_admit', folder);
 block = private_function('lsq_block', folder);
+measure = private_function('lsq_measure', folder);
 tests = {@order_zero, @order_one, @order_two, @active_set, ...
     @trust_bound, @two_stages, @stage_shapes, @posterior, ...
     @exponential, @partial_grid, @mixture, @delta_linear, @delta_gm, ...
@@ -43,6 +44,7 @@ tests = {@order_zero, @order_one, @order_two, @active_set, ...
     @() block_rank_deficient(block, kkt), @lsq_starts, ...
     @() block_stalled(block), @() block_inexact(block), ...
     @() block_mixed_sizes(block, kkt), ...
+    @() lsq_scale_free(admit, measure, kkt), ...
     @() block_small_compat(block), @() block_reentry(block), ...
     @() block_budget_class(block), @() block_direct_converged(block, kkt)};
 names = {'order zero closed form', 'order one closed form', ...
@@ -84,6 +86,7 @@ names = {'order zero closed form', 'order one closed form', ...
     'single steps that stall', ...
     'inputs outside exact scaling', ...
     'small coordinates beside large ones', ...
+    'acceptance measure free of scale', ...
     'small coordinates at one single step per column', ...
     'free set that is entered again', ...
     'integer step budget', 'direct solve of converged results'};
@@ -820,21 +823,23 @@ end
 
 function lsq_sequence(admit, kkt)
 % The solve sequence of INV.LSQ driven by scripted solver candidates on an...
-    % ...exact system with solution 2^-69
-a = [2^29; 0]; b = [2^-40; 1];
-best = 2^-69; near_best = (1+2^-12)*best;
+    % ...exact system with solution (2^-69, 1). The second column fits the...
+    % ...second row, whose data count in the KKT allowance as the size of the...
+    % ...solution
+a = [2^29 0; 0 1]; b = [2^-40; 1];
+best = [2^-69; 1]; near_best = [(1+2^-12)*2^-69; 1]; twice = [2^-68; 1];
 measure = @(x) relative_gradient(a, b, x);
 check(measure(near_best) == 2^-23 && measure(best) == 0);
-check(kkt(a, b, near_best) && ~kkt(a, b, 2*best));
+check(kkt(a, b, near_best) && ~kkt(a, b, twice));
 % A first candidate that passes is returned without a retry
-check(admit(a, b, @() best, @unexpected, measure) == best);
+check(isequal(admit(a, b, @() best, @unexpected, measure), best));
 % The retry follows a first refusal and its result is returned, although...
     % ...the first candidate would pass the KKT test
-check(admit(a, b, @() near_best, @() best, measure) == best);
+check(isequal(admit(a, b, @() near_best, @() best, measure), best));
 % A retry refused by the relative gradient test is admitted by the KKT test
-check(admit(a, b, @() 2*best, @() near_best, measure) == near_best);
+check(isequal(admit(a, b, @() twice, @() near_best, measure), near_best));
 % A retry refused by both raises the existing identifier
-expect(@() admit(a, b, @() near_best, @() 2*best, measure), ...
+expect(@() admit(a, b, @() near_best, @() twice, measure), ...
     'sootMosaic:LSQ:Optimality');
 end
 
@@ -1265,6 +1270,105 @@ for k = 1:numel(starts)
 end
 end
 
+function lsq_scale_free(admit, measure, kkt)
+% The measure of the acceptance test keeps its value under powers of two...
+    % ...of a and b. A wrong point is refused at every scale, and the solve...
+    % ...sequence cannot admit one because the system is small
+quiet = optimset('Display', 'off');
+[a, b, target] = hadamard_system();
+wrong = target+[2^-20; 0; 0; 0];
+value = measure(a, b, wrong);
+check(value > 1e-8 && value == relative_gradient(a, b, wrong));
+check(measure(a, b, target) == 0);
+[x, ~, info] = INV.LSQ(a, b);
+check(info.optimality_1 == measure(a, b, x));
+powers = [-600 -17 0 17 600];
+reported = [true true false false true];
+for k = 1:5
+    p = powers(k);
+    for q = p+[-300 0 300]
+        check(measure(pow2(a, p), pow2(b, q), pow2(wrong, q-p)) == value);
+        check(measure(pow2(a, p), pow2(b, q), pow2(target, q-p)) == 0);
+    end
+    % x = 0 is wrong for a = b at every scale. The reported form accepts...
+        % ...it where the gradient underflows or is small, and at 2^600,...
+        % ...where a'b overflows
+    check(measure(2^p, 2^p, 0) == 1 && measure(2^p, 2^p, 1) == 0);
+    check((relative_gradient(2^p, 2^p, 0) <= 1e-8) == reported(k));
+end
+% A negative entry counts against the size of x, also in a small system
+check(measure(eye(2), [2; 0], [2; -2^-10]) == 2^-11);
+check(measure(eye(2), 2^-600*[2; 0], 2^-600*[2; -2^-10]) == 2^-11);
+% With a'b zero the minimizer is zero and nothing else passes
+a = [1 0; 0 1; 1 1];
+check(measure(a, zeros(3, 1), [0; 0]) == 0);
+check(isinf(measure(a, zeros(3, 1), [2^-1000; 0])));
+% A sum that is only computed as zero is not taken for an exact zero, by...
+    % ...cancellation or by underflow of the last product
+check(isinf(measure([1; 1], [1; -1], 0)) && isinf(measure([1; 1], [1; -1], 1)));
+check(isinf(measure([2^-400; 2^-400; 2^-950], [2^400; -2^400; 2^-150], 0)));
+% No candidate, a candidate that is not finite and entries too far apart...
+    % ...for one power of two get no verdict from this test
+check(isinf(measure(a, [1; 2; 3], [])) && isinf(measure(a, [1; 2; 3], ...
+    [NaN; 1])));
+check(isinf(measure([1; 1], [2^-600; 2^600], 2^599)));
+% Data on a row without response enter neither the measure nor the KKT...
+    % ...test. The point 0.5 is not a minimizer for a = (1, 0), b = (1, 2^60),...
+    % ...at any power of two, and the sequence refuses it
+for p = [-600 0 600]
+    for q = p+[-300 0 300]
+        ap = pow2([1; 0], p); bp = pow2([1; 2^60], q); xp = pow2(.5, q-p);
+        check(~kkt(ap, bp, xp));
+        expect(@() admit(ap, bp, @() xp, @() xp, @(x) measure(ap, bp, x)), ...
+            'sootMosaic:LSQ:Optimality');
+    end
+end
+check(kkt([1; 0], [1; 2^60], 1) && ~kkt([1; 0], [1; 2^60], 0));
+% A zero matrix has a constant objective
+check(kkt(zeros(2, 2), [1; 2], [1; 0]) && ~kkt(zeros(2, 2), [1; 2], [-1; 0]));
+% At extreme exponent range the sequence can refuse a correct point. Zero...
+    % ...is the exact minimizer for a = 2^-600 (1, 1, 1), b = (2^500, -2^500,...
+    % ...-2^-600). The measure cannot scale b exactly and the KKT test...
+    % ...overflows, so the refusal is conservative
+a = 2^-600*ones(3, 1); b = [2^500; -2^500; -2^-600];
+check(isinf(measure(a, b, 0)) && ~kkt(a, b, 0));
+expect(@() admit(a, b, @() 0, @() 0, @(x) measure(a, b, x)), ...
+    'sootMosaic:LSQ:Optimality');
+% The solve sequence with a first solve that gives no candidate. A retry...
+    % ...that returns zero is refused at the small scale as at scale one,...
+    % ...where the reported form accepts it at the small scale
+scales = [2^-600, 1];
+for k = 1:2
+    a = scales(k)*[1; 0]; b = [scales(k); 1];
+    judge = @(x) measure(a, b, x);
+    expect(@() admit(a, b, @() [], @() 0, judge), ...
+        'sootMosaic:LSQ:Optimality');
+    check(admit(a, b, @() [], @() 1, judge) == 1);
+    check((relative_gradient(a, b, 0) <= 1e-8) == (k == 1));
+end
+% Through the entry. Small data on a row with response beside large data...
+    % ...on a row with almost none. Where the solvers reach no admitted...
+    % ...point the entry raises its error, and it never returns zero
+saved = warning('off', 'sootMosaic:LSQ:Retry');
+restore = onCleanup(@() warning(saved));
+for power = [20 1020]
+    a = [1; 2^-power]; b = [2^(20-power); 1];
+    best = (b(1)+2^-power)/(1+2^(-2*power));
+    try
+        x = INV.LSQ(a, b);
+        check(abs(x/best-1) < 1e-15);
+        check(power == 20 || lsqnonneg(a, b, quiet) > 0);
+    catch err
+        check(power == 1020 && ...
+            strcmp(err.identifier, 'sootMosaic:LSQ:Optimality'));
+    end
+end
+for scale = [2^-600, 1, 2^600]
+    a = scale*[1 0; 0 1; 1 1]; b = scale*[1; 2; 3];
+    near(INV.LSQ(a, b), [1; 2], 1e-15);
+end
+end
+
 function block_small_compat(block)
 % Systems with a coordinate far below its neighbour converge at one single...
     % ...step per column, whatever the start, with no more single steps than...
@@ -1358,8 +1462,9 @@ check(isequal(a'*r, [0; 3; 0; .5]));
 end
 
 function value = relative_gradient(a, b, x)
-% Relative gradient measure of INV.LSQ, restated for candidates the solver...
-    % ...does not produce and for the scripted solve sequence
+% Relative gradient value with scales of at least one, as INV.LSQ reports...
+    % ...it, restated for candidates the solver does not produce and for...
+    % ...the scripted solve sequence
 g = a'*(a*x-b);
 free = x > 0;
 g(~free) = min(g(~free), 0);

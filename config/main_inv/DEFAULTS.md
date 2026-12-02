@@ -770,13 +770,24 @@ How it ends.
 A nonnegative solve (`INV.LSQ`) is admitted by one of two tests.
 
 - Relative gradient. The magnitude of the largest projected-gradient
-  component of a'(a x - b) over max(1, ||a'b||_inf), and the largest
-  negative entry of x over max(1, ||x||_inf), must not exceed 1e-8.
-  `info.optimality_1` reports this value. A retry with the built-in
-  active-set solver follows a first refusal.
+  component of a'(a x - b) over ||a'b||_inf, and the largest negative
+  entry of x over ||x||_inf, must not exceed 1e-8 (`lsq_measure`). This is
+  a relative projected gradient with the gradient at x = 0 as reference,
+  the form of the stopping criterion in Kim and Park (2011, Sec. 4.2). A
+  retry with the built-in active-set solver follows a first refusal.
+
+  | Point | Rule | Reason |
+  | --- | --- | --- |
+  | Scale | Rows of a that are entirely zero are left out. Powers of two bring the largest entries of a and of b on the other rows to [1, 2) before the ratios are formed | The ratios do not change under exactly representable powers of two (a by 2^p, b by 2^q, x by 2^(q-p)), so the measure gives such multiples the same value, and a wrong point cannot pass this test because the system is small or large. The whole sequence is not invariant, since the scaling of the KKT test below can overflow at large scale |
+  | No data on any row with response | Zero passes, every other candidate is refused | Zero is then the exact minimizer |
+  | Arithmetic that cannot be trusted | The candidate is refused where a scaled entry does not return to the given one, and where the m (2 n + 1) subnormals that underflow can cost exceed one unit roundoff of the largest component of a'b. A computed zero of a'b falls here, since cancellation and underflow give it as well | A refusal leaves the decision to the next test |
+  | Reported value | `info.optimality_1` is the same pair of ratios with one as the least value of both scales | The two agree up to rounding where the largest component of a'b is at least one, x has no negative entry, the evaluations are finite and representable and the measure gives no refusal. At a = b = 2^600 and x = 0 the reported form gives zero and the measure one |
 - Columnwise KKT. It is tried only after the retry also fails the relative
   gradient test, so every solve the first test admits keeps its result.
-  The result must have no negative entry. Each free coordinate (x_j > 0)
+  The result must have no negative entry. Rows of a that are entirely
+  zero are left out with their entries of b, since no x reaches them, and
+  a zero matrix accepts every x without a negative entry. Each free
+  coordinate (x_j > 0)
   needs |g_j| <= T_j and each coordinate on the bound needs g_j >= -T_j,
   the KKT conditions of Boyd and Vandenberghe (2004, Sec. 5.5.3). The
   allowance is T_j = eta c_j (R + (1 + eta) D) + e_g,j, with c_j the norm of
@@ -786,6 +797,13 @@ A nonnegative solve (`INV.LSQ`) is admitted by one of two tests.
   columnwise backward error eta on the p free columns (Higham 2002,
   Thm. 20.3). With no free coordinate eta = 0, otherwise eta = gamma_10,
   with gamma_k = k u/(1 - k u) and u = 2^-53.
+
+At extreme exponent range the sequence can refuse a point that is
+correct. The measure refuses where the entries do not fit one power of
+two, and the scaling of the KKT test can overflow. With a = 2^-600 (1, 1, 1),
+b = (2^500, -2^500, -2^-600) and x = 0, the exact minimizer, both tests
+refuse and `sootMosaic:LSQ:Optimality` is raised. The refusal is
+conservative, it does not say that the candidate is wrong.
 
 eta = gamma_10 is a project default accuracy policy, not a bound on the
 backward error a particular solver can leave. Worst-case bounds grow with
