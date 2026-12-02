@@ -489,7 +489,7 @@ Each file is under `+INV/`. Function help gives the arguments and units.
 | `DM_FROM_Z.m` | Diameter from electrical mobility and charge state |
 | `AAC_SETPOINT.m` | Relaxation time and aerodynamic setpoint from AAC conditions |
 | `RHO_EFF.m` | Effective density from aerodynamic and mobility diameters |
-| `TFER_DMA.m` | Diffusing DMA transfer function |
+| `TFER_DMA.m` | Diffusing DMA transfer function at one voltage or a vector of voltages |
 | `TFER_AAC.m` | AAC transfer function and transmission |
 | `PENETRATION.m` | Tube and classifier penetration |
 | `CPC_EFF.m` | Counting efficiency |

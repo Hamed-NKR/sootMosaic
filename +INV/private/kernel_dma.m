@@ -14,6 +14,7 @@ function [k, info] = kernel_dma(dm, voltage, cfg, draw, caller)
 % Modified 21 Nov 2026: DMA sizing scale and the draw passed to CPC_EFF.
 % Modified 26 Nov 2026: counting efficiency read only where the classifier...
 %     ...passes particles, an empty request for a block without response.
+% Modified 30 Nov 2026: one transfer call per charge state for all voltages.
 % The complete GPL-3 text is supplied in the repository LICENSE file.
 require_recorded(cfg, {'scan.neutralizer_on', 'scan.particle_polarity'}, caller);
 if ~isequal(cfg.scan.neutralizer_on, true) || ...
@@ -50,11 +51,11 @@ cc_c = cc;
 if draw.dma_sizing_scale_1 ~= 1, [~, ~, cc_c] = INV.GAS(t, p, dm_c, cfg); end
 z1 = params.constants.e_c*cc_c./(3*pi*mu*dm_c);
 k = zeros(numel(voltage), numel(dm));
-for j = 1:numel(charges)
-    for i = 1:numel(voltage)
-        omega = INV.TFER_DMA(abs(charges(j))*z1, voltage(i), ...
+if ~isempty(voltage)
+    for j = 1:numel(charges)
+        omega = INV.TFER_DMA(abs(charges(j))*z1, voltage(:), ...
             charges(j), cfg, draw.diffusing_1);
-        k(i, :) = k(i, :) + f(:, j).'.*omega(:).';
+        k(:, :) = k + f(:, j).'.*reshape(omega, numel(voltage), numel(dm));
     end
 end
 [internal, internal_info] = INV.PENETRATION(dm, t, p, ...
