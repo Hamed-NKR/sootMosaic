@@ -400,7 +400,7 @@ releasable run. The procedure file is
 loaded without data and its digest goes to the release check. A scan
 configuration whose certified sections differ from the procedure is listed in
 the run record and blocks the release. The sample tubes and the charging
-temperature follow the data set and are not compared. A synthetic run is
+temperature follow the data set and are not compared. A tube entry may be limited to the scans of a sweep or to the scans before and after it, and with the tee length alone the two tubes between classifier and counter come, for each scan read from a database record, from its recorded tube length, which is taken as it stands. A synthetic run is
 never releasable. `opts.Synthetic` carries resolved sweeps, each with its
 scans, their route A observations and configurations, together with the
 pooled variance coefficients. The fields are listed in the function help.

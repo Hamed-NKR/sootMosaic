@@ -84,6 +84,16 @@ the cylindrical type T1 to T3 of their Table 1. These values approximate the
 3081A and are not a calibration of it. The 9.1 m equivalent length of the
 SMPS software manual (version 11, Appendix B, p. B-14) is the cross-check.
 
+External tubes. `penetration.tubes` lists the sampling lines outside the
+instruments, each with its length, bore and flow, as straight tubes with the
+diffusion loss of Gormley and Kennedy (1949) in the notation of Johnson et
+al. (2018, Eqs. 13-14). The loss depends on length over flow, and the bore
+does not enter. The sampling path before the first listed line, branch tees
+and fittings are not modelled, and neither is electrostatic deposition.
+Their size is not known in general. They are an unresolved model uncertainty
+and are not part of any reported interval. `description` holds free text on
+material and fittings of an entry.
+
 Counting efficiency is unity only inside a bound given with its published
 characterization (`cpc.unity_bound_min_diameter_nm`,
 `cpc.unity_bound_max_deficit` and `cpc.unity_bound_citation`). The 3789
@@ -415,25 +425,68 @@ against the array length.
   classifier aerosol flow Q_a and the rest at the counter inlet flow Q_c.
   The instrument software computes its delay for the whole tube at Q_c
   (SMPS software manual, pp. 4-8 to 4-9). Each scan keeps its own logged
-  delay and logged flows, which do not all follow one formula, and the
-  delay adds only f L A (1/Q_a - 1/Q_c), with f L the
-  tube before the tee (`dma_scan.split_length_cm`), L the recorded tube
-  length and A the bore area (`dma_scan.split_bore_cm`, 0.483 cm, the inner
-  diameter of the conductive tubing 3001788, 0.19 inch, manufacturer
-  specification, the value the instrument software uses, SMPS software
-  manual, p. 4-9). The segment lengths come from the recorded transit
-  calculation of the setup (SMPS logsheet, cell B19, Feb to Mar 2024),
-  29 cm before and 13 cm after the tee in the 42 cm layout, a calculation
-  and not an independent measurement of the tubing. Every campaign keeps
-  13 cm after the tee, so the 34 cm and
-  44 cm layouts take 21 cm and 31 cm before it. `dma_scan.tee_length_cm`
-  holds the part after the tee, and the two must sum to the recorded tube
-  length within 0.5 cm, half the centimetre to which it is entered. The mean
-  residence time of a tube part is its volume over its flow for any steady
-  velocity profile. A bore of 0.500 cm in place of 0.483 cm adds 0.07 to
-  0.10 s of tube transit, and moving the tee by 3 cm at a fixed total
-  length changes the delay by about 0.055 s. Without the two lengths the
-  logged delay is used as it is.
+  delay and logged flows, which do not all follow one formula, and the delay
+  adds only f L A (1/Q_a - 1/Q_c), with f L the tube before the tee
+  (`dma_scan.split_length_cm`, or L less `dma_scan.tee_length_cm` when that
+  key is empty), L the recorded tube length and A the bore area
+  (`dma_scan.split_bore_cm`, 0.483 cm, the inner diameter of the conductive
+  tubing 3001788, 0.19 inch, manufacturer specification, the value the
+  instrument software uses, SMPS software manual, p. 4-9). The tube after
+  the tee is `dma_scan.tee_length_cm`, the length of tube between the
+  make-up tee and the counter inlet of the setup. The 13 cm of the example
+  are a project default for the setup the example describes, with 29 cm
+  before the tee in a 42 cm tube, and another setup sets its own length. The
+  tube before the tee is either `dma_scan.split_length_cm` or, when that key
+  is empty, the recorded tube length of the scan less the tee length. With
+  both keys the two must sum to the recorded tube length within 0.5 cm, half
+  the centimetre to which it is entered, so the sum compares the record with
+  the configuration. With the tee length alone one procedure serves scans
+  recorded with different tube lengths. The configuration then does not
+  state the total, so the recorded length is not checked against it and is
+  taken as it stands, and only a recorded length below the tee length stops
+  the run. A wrong recorded length therefore gives a wrong segment before
+  the tee, and the agreement of the delay with the generated tubes does not
+  test the record. The recorded delay of the instrument holds the whole tube
+  at the counter inlet flow plus a detector part (3082 manual, 2016, Eq.
+  B-9). The correction adds A x (1/Q_a - 1/Q_c) for the length x before the
+  tee.
+
+  | Recorded tube (cm) | Before the tee (cm) | Whole tube at 0.6 L/min (s) | Added delay at 0.3 L/min (s) |
+  | --- | --- | --- | --- |
+  | 34 | 21 | 0.623 | 0.385 |
+  | 42 | 29 | 0.770 | 0.531 |
+  | 44 | 31 | 0.806 | 0.568 |
+
+  The mean residence time of a tube part is its volume over its flow for any
+  steady velocity profile. A bore of 0.500 cm in place of 0.483 cm adds 0.07
+  to 0.10 s of tube transit, and moving the tee by 3 cm at a fixed total
+  length changes the delay by about 0.055 s. With both length keys empty the
+  logged delay is used as it is. Each observation keeps its segments, the
+  mode and the recorded delay less the whole-tube transit (`split_flow`).
+
+  Compatibility. The checks of the two length keys, the bore and the
+  recorded tube are stricter than before.
+
+  - Newly refused. A negative recorded tube length was accepted when the
+    segments still summed to it within 0.5 cm. A recorded tube of -0.1 cm
+    with both segments 0 is one case.
+  - Refused earlier or with another message. A negative or not finite length
+    and an infinite bore were refused before in the tube delay and are now
+    caught first, each with the message of its own check. The messages for a
+    missing bore and for a missing recorded tube name what is needed. A
+    single split length without a tee length has a new message. In a database
+    campaign a segment sum that does not match the recorded tube stops the run
+    in the campaign step (`campaign_steps:SplitDelay`), before the observation
+    is built.
+  - Order. With both lengths empty nothing is configured and no check runs. A
+    single split length is refused first. Otherwise the checks run on the two
+    lengths, the bore and the recorded tube, then the sum or the tee length,
+    so an invalid length is reported before an invalid bore.
+  - Classes. Numeric inputs of single or integer class are converted to double
+    before the arithmetic.
+
+  The numerical results of a valid explicit configuration given as double
+  are those of the earlier calculation.
 - **`dma_scan.prehistory`.** The record does not say what the voltage was
   before its first bin. `mask` (the only value) leaves out every bin whose
   response reaches before the count array. The part of a detector interval
@@ -1234,22 +1287,52 @@ row is the total dilution over the software dilution of the scan, so the
 observation takes the ratio times the software dilution of the record or
 export as the total and applies it once. A record or export without a
 positive software dilution stops the run. The impactor nozzle is read from
-the device record of the database, and the sample tubes of
-`penetration.tubes` in the campaign configuration go to every scan as a
-campaign record. The instrument record holds no AAC-side gas state, no
-excess flow, no impactor flow and no neutralizer state. The AAC-side state
-takes the DMA sheath temperature and pressure of the same scan, the excess
-flow equals the sheath flow of the recirculating sheath loop, the impactor
-on the classifier inlet carries the DMA aerosol flow, and the flag of the
-record for its soft x-ray neutralizer stands for an active neutralizer. The
-configuration of the scan keeps the source of each stand-in
+the device record of the database. The sample tubes of `penetration.tubes`
+go to the scans as a campaign record. An entry with `scan_kind` `sweep` goes
+to the scans of a sweep only, one with `bracket` to the scans before and
+after a sweep only, and an entry without it to both, since a scan without
+the aerodynamic classifier does not pass the line to and from it. With
+`dma_scan.tee_length_cm` alone the reader adds two tubes to each scan read
+from a database record, `dma_to_tee` at the aerosol flow of the scan and
+`tee_to_counter` at its counter inlet flow, with the segments of section 5,
+so at nominal geometry the delay and the loss of such a scan start from the
+same segments. A draw of `penetration_length_scale_1` scales the lengths of
+the loss and leaves the segments of the delay as they are. A scan read from
+an export takes the tubes of its kind and gets none added. Those two ids
+cannot then be configured. With both length keys nothing is added, and a
+configured tube with one of the two ids must have the length of its segment.
+A list with entries of which none applies to a kind of scan stops the run,
+and so do two tubes of one scan with the same id, which the loader refuses
+in any list, so an id is unique whatever its kind. The run record lists per
+campaign the recorded tube lengths and the values of the recorded delay less
+the whole-tube transit with their scan counts (`tube_records`). A database
+scan whose tubes differ from the list of the procedure carries the flag
+`sample tubes` with their ids. Two project numerical defaults serve these
+comparisons. A configured tube with one of the two generated ids must equal
+its segment within 1e-9 m. This is a project numerical default, a numerical
+agreement check between two configured lengths. It lies seven orders above
+the double-precision rounding of a length of order 1 m, near 1e-16 m, and six
+below a millimetre, the physical scale to which a tube segment is known.
+Lengths that agree to rounding pass, and a difference of physical size is
+refused. The values of the recorded delay less the whole-tube transit are
+rounded to 0.001 s before scans are counted together, a project numerical
+default, the decimal to which they are rounded. For scale, at a fixed
+recorded delay, a bore of 0.483 cm and a flow of 0.6 L/min, one centimetre of
+tube changes the transit by about 0.018 s. The values are rounded to that
+decimal, so two values on either side of a rounding boundary are counted
+apart however close they are. The instrument record holds no AAC-side gas
+state, no excess flow, no impactor flow and no neutralizer state. The
+AAC-side state takes the DMA sheath temperature and pressure of the same
+scan, the excess flow equals the sheath flow of the recirculating sheath
+loop, the impactor on the classifier inlet carries the DMA aerosol flow, and
+the flag of the record for its soft x-ray neutralizer stands for an active
+neutralizer. The configuration of the scan keeps the source of each stand-in
 (`stand_ins`), and a kernel draw scales an excess flow that stands in for
 the sheath flow with the drawn sheath flow, so the closed loop keeps the
 sample flow equal to the aerosol flow at every draw. A recorded excess flow
 keeps its own scale. Each stand-in, the nozzle of the device record and the
 tubes of the campaign configuration are flagged on the scan and saved with
-its row. Under unity
-counting efficiency a scan window that starts below
+its row. Under unity counting efficiency a scan window that starts below
 `cpc.unity_bound_min_diameter_nm` stops the run before any kernel.
 
 Sweep trend. Rows with the disposition bracket hold the SMPS-only scans
