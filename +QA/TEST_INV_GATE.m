@@ -1020,6 +1020,10 @@ end
         e = o(strcmp({o.path}, 'peak_fit.population_test.replicates'));
         check(numel(e) >= 2 && any([e.effective] == 3) && ...
             any([e.effective] == 2), 'Recorded smoke replicates.');
+        % The first nonnegative solve is admitted in these rows, so the retry...
+            % ...warning of the entry is an error here
+        retry_state = warning('error', 'sootMosaic:LSQ:Retry');
+        retry_restore = onCleanup(@() warning(retry_state));
         % A real case that screens two populations records the stage values...
             % ...and runs the screen with them
         out = fullfile(folder, 'two_populations.mat');
@@ -1071,6 +1075,10 @@ end
             '"predictive_reference": "full"');
         check(~strcmp(source, changed), 'The example names the reference.');
         write(fullfile(folder, 'changed.json'), changed);
+        % The first nonnegative solve is admitted in this row, so the retry...
+            % ...warning of the entry is an error here
+        retry_state = warning('error', 'sootMosaic:LSQ:Retry');
+        retry_restore = onCleanup(@() warning(retry_state));
         % One smoke run of the predictive row with each configuration
         run = @(extra) QA.TEST_INV_COVERAGE('smoke', 'Rows', ...
             {'global_predictive_false_flag'}, 'Quiet', true, extra{:});

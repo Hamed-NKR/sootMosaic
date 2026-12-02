@@ -651,13 +651,129 @@ posterior covariance are those of the unconstrained Gaussian (Sipkens et al.
 2020, part II, Eq. 26). One stage is used, and the two-stage operator of
 Huckle and Sedlacek (2012) and Petters (2021) is a cross-check only.
 
+The first candidate of the `non-neg` solve (`INV.LSQ`) comes from two
+phases (`lsq_block`).
+
+| Phase | What moves | Ends when |
+| --- | --- | --- |
+| Block exchanges | Every free coordinate with a negative value and every bound coordinate with a gradient beyond its allowance change sides at once, in the manner of block principal pivoting (Portugal et al. 1994; Kim and Park 2011, Algorithm 1) | No coordinate is on the wrong side, or three exchanges in a row bring no new lowest count of such coordinates |
+| Single steps | One coordinate per step from the last iterate with its negative entries set to zero, in the manner of the active-set algorithm NNLS (Lawson and Hanson 1974, Ch. 23). They follow exchanges that ran out of patience, and exchanges that left a coordinate at zero that still asks to enter | No coordinate at zero asks to enter, none of those left can enter, or the step limit is met |
+
+What holds, and under which condition.
+
+- Block exchanges need not keep x feasible or lower the objective. They
+  end after finitely many exchanges, because the lowest count of
+  wrong-sided coordinates is an integer that must fall within four
+  exchanges.
+- In exact arithmetic a single step keeps x feasible and does not raise
+  the objective. A step of zero length leaves it unchanged. The first
+  iterate of this phase, the clipped block iterate, carries no such
+  property over from the exchanges. Nothing enforces descent in floating
+  point.
+- The combination is a project construction. The convergence results of
+  its sources are not claimed for it.
+
+How it is computed.
+
+- Inputs. Real arrays of class double, full or sparse. The arithmetic
+  and its rounding bound are those of binary64, so another class ends as
+  `numerical`.
+- Scaling. Rows of a that are entirely zero stay out of the scaled
+  system, since their data can reach no x and add nothing to the gradient.
+  Powers of two bring the largest entry of a and of b on the other rows to
+  [1, 2) before any gradient or allowance is formed. The scaling is used
+  only when every scaled entry returns to the given one exactly. x is
+  returned to the given units at the end.
+- Solves. Each free set is solved by a QR factorization with column
+  pivoting of the triangular form of [a b]. Normal equations are not
+  formed.
+- Allowance. A bound coordinate takes part in an exchange where its
+  gradient exceeds eta c_j beta, with c_j the norm of column j, beta the
+  norm of the part of b inside the column space of a and eta = gamma_10
+  in the notation of Higham (2002, Lemma 3.1). The column space comes
+  from a QR factorization with column pivoting of the triangular form,
+  with the tolerance of the built-in rank applied to its diagonal, so
+  data that no x can reach do not enter beta, with or without full column
+  rank. The allowance is a project tolerance on the optimality
+  conditions. Its form follows the columnwise backward error of a
+  least-squares solve (Higham 2002, Thm. 20.3). The ten is a project
+  choice shared with the columnwise KKT test below. No theorem is claimed
+  for it, and
+  a point inside the allowance is not shown to be the minimizer of a
+  nearby system. A result is called converged only when no coordinate at
+  zero has a gradient beyond it.
+- Small coordinates. The allowance is relative to the reachable data as a
+  whole, so a small coordinate beside a large one can lie inside it
+  although the data determine its gradient. A coordinate at zero
+  therefore also asks to enter where its gradient exceeds the rounding
+  bound of its own evaluation in binary64, gamma_k |a_j|'(|b| + |a| x)
+  with k = 2 (m + n + 2) for m rows with response and n columns, plus
+  4 m (n + 1) subnormals.
+
+  | Choice | Basis |
+  | --- | --- |
+  | Form of the bound and k | Higham (2002, Lemma 3.1 and Eqs. 3.5 and 3.11). The gradient takes m + n + 1 rounding steps. Twice that count and two more cover the rounding of the bound itself while (m + n + 5) u <= 1/4, which the solver checks |
+  | Subnormals | One for each product of the gradient and of its bound that can underflow, with entries below 2 after scaling |
+  | A bound at all | Below it the sign of the computed gradient is not certified by this bound. An entering tolerance has this purpose in Bro and de Jong (1997) |
+  | Acceptance | The coordinate enters by a single step and stays only if its solve returns it positive (Lawson and Hanson 1974, Ch. 23) |
+  | Repeated entries | At the computed x a gradient above its rounding bound is a descent direction. The solve on the enlarged free set need not return a step that the arithmetic resolves as a decrease, and the allowance is a project allowance, not a bound on the error of that solve, so inside the allowance entries can repeat. NNLS ends because, with exact solves and a strict decrease at every entry, no free set is solved twice and there are finitely many (Lawson and Hanson 1974, Ch. 23). A coordinate inside the allowance therefore enters only onto a free set that has not been solved before in the call |
+  | A zero that is marked free | A coordinate that a solve returns at exactly zero is tested like a bound one |
+
+  What this gives for data (1, 2^p) on two coordinates.
+
+  | Columns | Small coordinate |
+  | --- | --- |
+  | One coordinate per row (the identity) | An exchange frees it up to 2^49, a single step beyond |
+  | No shared row, rows mixed by the factorization | Freed in the same way. Its value carries the error of the solve, which grows with the large coordinate and exceeds the value from about 2^50 |
+  | Every row shared (8 rows, entries of 1 and -1) | Freed by an exchange up to 2^49. From 2^50 its gradient is inside the allowance and inside its rounding bound, and it stays at zero. The stored data lose half of it at 2^53 and all of it from 2^54 |
+
+  Both tests are normwise. They do not establish the accuracy of a single
+  small coordinate.
+- Result. After convergence one least-squares solve on the given columns
+  of the final free set replaces x when it has full rank, only positive
+  entries, so that its free set is the one already tested, and passes the
+  tests of the coordinates at zero in its turn. A
+  coordinate that was refused by its solve keeps that refusal only if the
+  candidate equals the iterate it was refused at. Otherwise x stays the
+  solution from the triangular form.
+- Start. Every coordinate starts on the bound. The start input of
+  `INV.LSQ` is checked and not used by this solve.
+
+How it ends.
+
+| Status | Meaning | `INV.LSQ` then |
+| --- | --- | --- |
+| `converged` | The returned x has no negative entry and no coordinate at zero with a gradient beyond its allowance. Every coordinate at zero with a gradient beyond its rounding bound would enter onto a free set that was already solved in the single steps of this call and left again. Stationarity of the positive coordinates rests on the solve | Passes x to the tests below |
+| `step-limit` | Three single steps per column were counted before a further coordinate could enter | Has no first candidate, the retry follows |
+| `stalled` | A coordinate at zero beyond its allowance came back from its solve nonpositive and no other coordinate can enter | Has no first candidate, the retry follows |
+| `numerical` | a or b is not a real double array or not finite, a scaled entry does not return to the given one, an allowance lies below its floor, the system is too large for the rounding bound, or a solve, a gradient or the return of x to the given units is not finite or not exact | Has no first candidate, the retry follows |
+
+- Limits. Three exchanges of patience is the value of Kim and Park (2011,
+  Algorithm 1). Three steps per column is inspired by the limit of 3 n
+  iterations of the NNLS routine of Lawson and Hanson (1974). This
+  implementation counts moved coordinates, a different counter, so no
+  property of that limit carries over. The step limit is tested before
+  each entering coordinate, so coordinates that leave in between can
+  carry the count past it. It bounds the work, it does not promise
+  convergence within it.
+- Floor. The allowance of every nonzero column must reach eta 2^-960. It
+  is then a normal number, 2^64 times above the bound on a product that
+  underflows.
+- Inputs that end as `numerical` although a solution exists. Entries of a
+  or of b on rows with response that lie about 2^1000 or more apart, a
+  nonzero column or a reachable part of the data whose allowance falls
+  below the floor, and a solution that the given units cannot hold.
+- Retry. Where the first candidate is missing or refused, the built-in
+  active-set solver runs after the warning `sootMosaic:LSQ:Retry`. Its
+  result is judged by the tests below like every candidate.
+
 A nonnegative solve (`INV.LSQ`) is admitted by one of two tests.
 
 - Relative gradient. The magnitude of the largest projected-gradient
   component of a'(a x - b) over max(1, ||a'b||_inf), and the largest
   negative entry of x over max(1, ||x||_inf), must not exceed 1e-8.
-  `info.optimality_1` reports this value. A retry with the active-set
-  solver follows a first refusal.
+  `info.optimality_1` reports this value. A retry with the built-in
+  active-set solver follows a first refusal.
 - Columnwise KKT. It is tried only after the retry also fails the relative
   gradient test, so every solve the first test admits keeps its result.
   The result must have no negative entry. Each free coordinate (x_j > 0)
