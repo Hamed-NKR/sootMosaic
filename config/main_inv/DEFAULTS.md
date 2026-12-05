@@ -1373,9 +1373,27 @@ input below) or resolved synthetic sweeps passed in `opts.Synthetic`. The
 variance-coefficient estimation from repeat groups and diagnostics D3 to D6,
 D8 to D16 and D18 are not part of it.
 
-Analysis set. The scans accepted in the run log with the dispositions member,
-member_workbook_only and revisit form the analysis set, and excluded scans
-leave it. This is a fixed rule of the driver.
+Analysis set. Every sweep scan of the table with the disposition member,
+member_workbook_only or revisit is in the analysis set, and excluded scans
+leave it. This is a fixed rule of the driver. A scan leaves the analysis set
+only for one of these reasons.
+
+| Reason | Rule |
+| --- | --- |
+| Excluded in the campaign table | The row has the disposition excluded |
+| X6 | No complete raw record and no MCC-off export |
+
+A scan without a complete raw record but with an MCC-off export stays in the
+analysis set as a fallback scan (route B, flag F3). It enters no 2D kernel.
+Bracket rows are not sweep scans. They hold the SMPS-only scans before and
+after a sweep and enter only its trend (Sweep trend below). No other column
+of the table selects a scan. The derived column `accepted_for_density` may
+stay in the table as a record, and the reader does not read it.
+
+Compatibility. A row with 0 in `accepted_for_density` left the analysis set
+before. It is now planned like every other sweep scan, so a sweep gains its
+scans and their records are read. Such a row without a sweep or with an
+unknown disposition now stops the run, as any sweep scan does.
 
 Campaign input. A run without `opts.Synthetic` reads the campaign table of
 `campaigns.table`, one row per scan of every sweep. The files depend on the
@@ -1399,14 +1417,13 @@ conflicts stop the run.
 - A scan key twice in the table, bracket rows included.
 - A block that two sweeps claim, or a sweep with two conditions, campaigns,
   days or uses.
-- An accepted scan without a sweep or a known disposition.
+- A sweep scan without a sweep or a known disposition.
 - Two sweeps of one day and condition whose record times overlap, first to
   last route A scan of each.
 
-A scan that was not accepted in the run log leaves the analysis set. Route A
-takes a scan with a linked complete record. A scan without one falls back to
-its MCC-off export, and with neither it leaves the analysis set with reason
-X6. The run record and the metadata keep every input file by name and
+Route A takes a scan with a linked complete record. A scan without one
+falls back to its MCC-off export, and with neither it leaves the analysis
+set with reason X6. The run record and the metadata keep every input file by name and
 SHA-256 and one entry per table row, bracket rows included, without any path.
 An entry holds the disposition, route and reason of the row, the selected
 state of its scan (AAC temperature and pressure, excess flow, impactor flow

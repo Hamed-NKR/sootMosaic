@@ -341,8 +341,12 @@ result = INV.main_inv_tandem('config/main_inv/main_inv_config.local.json', ...
   stops the run.
 - Sweeps come from the recorded sweep key, block, step order and
   disposition, never from the setpoint sequence. Conflicting identities, a
-  scan key twice in the table, an accepted scan without a disposition and
-  two sweeps of one day and condition that overlap in time stop the run.
+  scan key twice in the table, a sweep scan without a disposition and two
+  sweeps of one day and condition that overlap in time stop the run.
+- Every sweep scan with the disposition `member`, `member_workbook_only` or
+  `revisit` enters the analysis set. A scan leaves it only with the
+  disposition `excluded` or with reason X6 (no complete record and no MCC-off
+  export). No other column selects a scan.
 - A linked complete record gives a route A scan with live-time exposure,
   which needs `observation.dead_time_unit`. A scan without one falls back to
   its MCC-off export in `inputs.exports_dir` or leaves the analysis set with
@@ -364,7 +368,7 @@ result = INV.main_inv_tandem('config/main_inv/main_inv_config.local.json', ...
 | --- | --- |
 | `tandem_run_key`, `block_key`, `step_order`, `disposition` | Sweep, step, its order and `member`, `member_workbook_only`, `revisit`, `excluded` or `bracket` |
 | `condition_id`, `campaign_id`, `day`, `run_use` | Labels of the sweep, one value each per sweep |
-| `scan_key`, `scan_number`, `accepted_for_density` | Scan identity and its acceptance in the run log |
+| `scan_key`, `scan_number` | Scan identity |
 | `aac_setpoint_nm`, `aac_sheath_flow_lpm`, `aac_aerosol_flow_lpm`, `counting_flow_lpm`, `cpc_detector_mode` | Campaign values of the scan, passed to its configuration with the row as their reason |
 | `dilution_factor_ratio` | Total over software dilution of the scan. The ratio times the software dilution of the record or export goes to the observation as the total dilution |
 | `link_result`, `db_file_sha256`, `db_record_id`, `raw_arrays_complete`, `route_a_eligible` | Record of the scan and whether it is complete |

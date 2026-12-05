@@ -340,12 +340,12 @@ if ~isempty(keys)
     end
     sweeps = sweeps(ismember({sweeps.key}, keys));
 end
-% The accepted scans with a sweep disposition form the analysis set, route A...
-    % ...takes the complete records and route B their fallback scans
+% The scans with a sweep disposition form the analysis set, route A takes...
+    % ...the complete records and route B their fallback scans
 analysis = {'member', 'member_workbook_only', 'revisit'};
 for s = 1:numel(sweeps)
     scans = sweeps(s).scans;
-    % Accepted scans with a sweep disposition form the analysis set
+    % Scans with a sweep disposition form the analysis set
     unknown = ~ismember({scans.disposition}, [analysis, {'excluded'}]);
     if any(unknown)
         fail('Disposition', ['A scan of sweep ' sweeps(s).key ...
