@@ -1387,13 +1387,7 @@ A scan without a complete raw record but with an MCC-off export stays in the
 analysis set as a fallback scan (route B, flag F3). It enters no 2D kernel.
 Bracket rows are not sweep scans. They hold the SMPS-only scans before and
 after a sweep and enter only its trend (Sweep trend below). No other column
-of the table selects a scan. The derived column `accepted_for_density` may
-stay in the table as a record, and the reader does not read it.
-
-Compatibility. A row with 0 in `accepted_for_density` left the analysis set
-before. It is now planned like every other sweep scan, so a sweep gains its
-scans and their records are read. Such a row without a sweep or with an
-unknown disposition now stops the run, as any sweep scan does.
+of the table selects a scan. Columns the reader does not use are ignored.
 
 Campaign input. A run without `opts.Synthetic` reads the campaign table of
 `campaigns.table`, one row per scan of every sweep. The files depend on the
