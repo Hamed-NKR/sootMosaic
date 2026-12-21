@@ -100,6 +100,15 @@ Add an entry and its ID to the required figure lists to include another conditio
 The example uses blue shades for low agglomeration and orange for high agglomeration.
 Its condition labels are horizontal and multiline.
 
+An entry without `style` or `plot.color` takes its colors from `entry_type`. Letter case is ignored.
+
+| Condition | Accepted `entry_type` | Also accepted |
+| --- | --- | --- |
+| Low agglomeration | `low_agglomeration`, `low_agglom` | `lal` |
+| High agglomeration | `high_agglomeration`, `high_agglom` | `ex_agglomeration`, `exaglom` |
+| Moderate flocculation | `moderate_flocculation`, `mod_floc` | `moderate_collapse`, `moderate_agglomeration`, `mod_collapse`, `hal` |
+| Extreme flocculation | `extreme_flocculation`, `ex_floc` | `extreme_collapse`, `extra_collapse`, `ex_collapse`, `excolaps` |
+
 ### TEM figure set
 
 | Figure | Content |
@@ -119,6 +128,10 @@ their aspect ratios. Figures go to `results/main_tem_analysis/`.
 Validation reads the configured LD2, TEM, and effective-density sources.
 Each enabled condition maps LD2 fractions, a TEM entry ID, and a density condition ID.
 The example uses fraction 1 for low agglomeration and 0.1 plus 0.05 for high agglomeration.
+The density condition IDs `moderate_collapse` and `extensive_collapse` hold moderate
+flocculation and extreme flocculation. `conditions[].label` sets the displayed name.
+Labels found in the grouped density file are copied unchanged into the column
+`condition_label` of the density table and are not displayed.
 
 | Setting | Control |
 | --- | --- |
