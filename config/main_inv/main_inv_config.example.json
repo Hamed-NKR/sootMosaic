@@ -550,6 +550,7 @@
   "tandem": {
     "row_group_bins": 5,
     "row_block_bins": 1000,
+    "peak_curve": "lognormal",
     "primary_variant": "indirect_2d",
     "variants": [
       "indirect_2d",

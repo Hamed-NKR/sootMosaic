@@ -1,4 +1,4 @@
-function [sweeps, info] = campaign_steps(config_path, cfg, model, options)
+function [sweeps, info, details] = campaign_steps(config_path, cfg, model, options)
 % "campaign_steps" reads a campaign table into resolved tandem sweeps.
 % ----------------------------------------------------------------------- %
 %
@@ -19,7 +19,14 @@ function [sweeps, info] = campaign_steps(config_path, cfg, model, options)
 %         ...and keeps that reason, and with exclude such a scan leaves the...
 %         ...analysis set (default). With fallback false a scan without a...
 %         ...complete record is listed with its reason and no export is read...
-%         ...(default true)
+%         ...(default true). With failed set to keep a scan whose row or...
+%         ...record cannot be read into an observation stays in its sweep on...
+%         ...route A without observation and configuration, with a fixed...
+%         ...reason as its flag, and with stop such an error ends the reading...
+%         ...(default). With keep, bracket failures retain the observations...
+%         ...with bracket_failed and the reason. Successful record reads...
+%         ...remain available after a failed batch. Differing bracket lists...
+%         ...retain observations with bracket_failed under either policy
 % Outputs:
 %     sweeps: Structure array in the sweep contract of main_inv_tandem,...
 %         ...with key, condition_id, campaign_id, day, use, trend_per_s,...
@@ -48,6 +55,8 @@ function [sweeps, info] = campaign_steps(config_path, cfg, model, options)
 %         ...kind, sweep or bracket. With dma_scan.tee_length_cm alone it...
 %         ...adds dma_to_tee and tee_to_counter from its recorded tube...
 %         ...length and its flows
+%     details: Failure rows with full messages, returned only in memory....
+%         ...info.diagnostics holds the same rows without their messages
 % ----------------------------------------------------------------------- %
 % Method: Sweeps are assembled from the recorded identities of the table...
 %     ...(sweep key, block, step order, disposition), never from the...
@@ -63,6 +72,7 @@ function [sweeps, info] = campaign_steps(config_path, cfg, model, options)
 
 if nargin < 4, options = []; end
 options = step_options(options);
+details = struct('stage', {}, 'scan_key', {}, 'reason', {}, 'message', {});
 files = input_files(cfg);
 manifest = read_manifest(files);
 every = read_table(files.table.path);
@@ -77,14 +87,41 @@ check_identities(rows, every);
 % Disposition and route of every row before any record is read
 n = numel(rows);
 plan = struct('disposition', cell(n, 1), 'route', '', 'reason', '');
+broken = cell(n, 1);
+keep = strcmp(options.failed, 'keep');
 for k = 1:n
-    plan(k) = row_plan(rows(k), cfg, options);
+    try
+        plan(k) = row_plan(rows(k), cfg, options);
+    catch err
+        if ~keep, rethrow(err); end
+        plan(k) = struct('disposition', rows(k).disposition, 'route', 'A', ...
+            'reason', 'scan_unreadable');
+        details(end+1) = failure_detail(err, 'scan', rows(k).scan_key);
+        broken{k} = details(end).reason;
+    end
 end
 keys = unique({rows.tandem_run_key}, 'stable');
 named = cell(size(keys));
+bracket_flags = cell(size(keys));
 for s = 1:numel(keys)
-    named{s} = bracket_keys(rows(find(strcmp({rows.tandem_run_key}, ...
-        keys{s}), 1)), brackets);
+    mine = rows(strcmp({rows.tandem_run_key}, keys{s}));
+    if numel(unique({mine.bracketing_scan_keys})) > 1
+        named{s} = {};
+        bracket_flags{s} = {'bracket_failed bracket_mismatch'};
+        err = struct('identifier', '', 'message', ...
+            'The rows of the sweep name different bracketing scans.');
+        details(end+1) = failure_detail(err, 'bracket', keys{s});
+        continue
+    end
+    try
+        named{s} = bracket_keys(rows(find(strcmp({rows.tandem_run_key}, ...
+            keys{s}), 1)), brackets);
+    catch err
+        if ~keep, rethrow(err); end
+        named{s} = {};
+        details(end+1) = failure_detail(err, 'bracket', keys{s});
+        bracket_flags{s} = {['bracket_failed ' details(end).reason]};
+    end
 end
 % Records of every database named by the table
 % Bracket records are read only for the sweep trend
@@ -93,10 +130,20 @@ if options.trend
 else
     read_brackets = brackets([]);
 end
-[records, databases] = read_databases(rows, read_brackets, plan, cfg);
-check_chronology(rows, plan, records);
+if keep
+    [records, databases, broken, bracket_broken, caught] = read_kept( ...
+        rows, read_brackets, plan, cfg, broken);
+    details = [details, caught];
+else
+    [records, databases] = read_databases(rows, read_brackets, plan, cfg);
+    bracket_broken = cell(size(read_brackets));
+end
+good = cellfun(@isempty, broken);
+check_chronology(rows(good), plan(good), records);
 if options.trend
-    totals = bracket_totals(brackets, records, config_path, cfg, model);
+    [totals, caught] = bracket_totals(brackets, records, config_path, cfg, model, ...
+        keep, bracket_broken);
+    details = [details, caught];
 else
     totals = unread_totals(brackets);
 end
@@ -107,13 +154,51 @@ saved = cell(n, 1);
 geometry = cell(n, 1);
 for s = 1:numel(keys)
     ids = find(strcmp({rows.tandem_run_key}, keys{s}));
-    [~, order] = sort(cellfun(@(x) integer(x, 'step_order'), {rows(ids).step_order}));
+    if keep
+        % A step order that is no number goes last, in the order of the table
+        [~, order] = sort(str2double({rows(ids).step_order}));
+    else
+        [~, order] = sort(cellfun(@(x) integer(x, 'step_order'), ...
+            {rows(ids).step_order}));
+    end
     ids = ids(order);
+    if options.trend && ~isempty(named{s})
+        at = ismember({brackets.scan_key}, named{s});
+        bracket_flags{s} = [bracket_flags{s}, totals(at).flags];
+        bracket_flags{s} = bracket_flags{s}(startsWith( ...
+            bracket_flags{s}, 'bracket_failed '));
+        if ~isempty(bracket_flags{s}), named{s} = {}; end
+    end
     scans = [];
     stamps = NaT(1, numel(ids), 'TimeZone', 'UTC');
     for j = 1:numel(ids)
-        [one, stamps(j), used, geometry{ids(j)}] = resolve_scan(rows(ids(j)), ...
-            plan(ids(j)), records, config_path, cfg);
+        text = broken{ids(j)};
+        if isempty(text)
+            try
+                [one, stamps(j), used, geometry{ids(j)}] = resolve_scan( ...
+                    rows(ids(j)), plan(ids(j)), records, config_path, cfg);
+            catch err
+                if ~keep, rethrow(err); end
+                details(end+1) = failure_detail(err, 'scan', rows(ids(j)).scan_key);
+                text = details(end).reason;
+            end
+        end
+        if ~isempty(text)
+            broken{ids(j)} = text;
+            % The bare scan of a row without a route, kept as a measured one....
+                % ...A step order that is no number is missing
+            bare = plan(ids(j));
+            bare.route = '';
+            row = rows(ids(j));
+            row.step_order = '0';
+            [one, stamps(j), used] = resolve_scan(row, bare, records, config_path, cfg);
+            one.step_order = str2double(rows(ids(j)).step_order);
+            one.route = 'A';
+            one.flags = {text};
+            plan(ids(j)).route = one.route;
+            plan(ids(j)).reason = text;
+        end
+        one.flags = [one.flags, bracket_flags{s}];
         exports = [exports, used]; %#ok<AGROW>
         scans = [scans, one]; %#ok<AGROW>
         [state, reasons] = saved_state(one.config, one.dilution);
@@ -130,8 +215,18 @@ for s = 1:numel(keys)
         first = min(stamps(timed));
         scans = scan_times(scans, stamps, first);
         if options.trend
-            [trend, trend_sd, sides, loads] = sweep_trend(keys{s}, named{s}, ...
-                totals, first, max(stamps(timed)), model);
+            try
+                [trend, trend_sd, sides, loads] = sweep_trend(keys{s}, named{s}, ...
+                    totals, first, max(stamps(timed)), model);
+            catch err
+                if ~keep, rethrow(err); end
+                details(end+1) = failure_detail(err, 'bracket', keys{s});
+                reason = ['bracket_failed ' details(end).reason];
+                for j = 1:numel(ids)
+                    scans(j).flags{end+1} = reason;
+                    saved{ids(j)}.flags{end+1} = reason;
+                end
+            end
         end
     end
     head = rows(ids(1));
@@ -147,6 +242,9 @@ for s = 1:numel(keys)
         'route_a_scans', nnz(strcmp(routes, 'A')), ...
         'fallback_scans', nnz(strcmp(routes, 'B')), ...
         'excluded_scans', nnz(strcmp({plan(ids).disposition}, 'excluded')), ...
+        'failed_scans', nnz(~cellfun(@isempty, broken(ids))), ...
+        'bracket_failed_scans', nnz(arrayfun(@(v) any(startsWith( ...
+        v.flags, 'bracket_failed ')), scans)), ...
         'brackets_before', sides(1), 'brackets_after', sides(2), ...
         'trend_per_s', trend, 'trend_sd_per_s', trend_sd);
     summary = [summary, one]; %#ok<AGROW>
@@ -169,7 +267,8 @@ info = struct('table', public(files.table), 'manifest', public(files.manifest), 
     'ledger', public(files.ledger), 'schema', public(files.schema), ...
     'databases', databases, 'exports', exports, 'row_count', manifest.row_count, ...
     'sweeps', summary, 'scans', listing, ...
-    'tube_records', tube_records(every, held));
+    'tube_records', tube_records(every, held), ...
+    'diagnostics', rmfield(details, 'message'));
 end
 
 % ---------------------------------------------------------------------- %
@@ -321,10 +420,6 @@ for s = 1:numel(sweeps)
                 name{1} '.']);
         end
     end
-    if numel(unique({mine.bracketing_scan_keys})) > 1
-        fail('Membership', ['The rows of the sweep ' sweeps{s} ...
-            ' name different bracketing scans.']);
-    end
     [~, first] = unique({mine.block_key});
     orders = {mine(first).step_order};
     if numel(unique(orders)) ~= numel(orders)
@@ -335,18 +430,12 @@ end
 end
 
 function p = row_plan(row, cfg, options)
-% Disposition and route of one table row. Every sweep scan needs a sweep...
-    % ...and a known disposition. A scan excluded in the campaign table...
-    % ...leaves the analysis set, unless options.excluded is keep and the...
-    % ...scan has a link result. It then takes its route and keeps its...
-    % ...reason. Route A takes a linked complete record, route B the MCC-off...
-    % ...export of a scan without one, and a scan with neither leaves the...
-    % ...analysis set with its reason. Without options.fallback route B is...
-    % ...not taken and no export is needed. Other columns of the table...
-    % ...select no scan
+% Disposition and route of one table row. Route A takes a complete record...
+    % ...and route B takes an eligible export. A scan without either keeps...
+    % ...route none and its reason. Excluded scans retain their disposition
 analysis = {'member', 'member_workbook_only', 'revisit'};
 known = ismember(row.disposition, [analysis, {'excluded'}]);
-p = struct('disposition', row.disposition, 'route', '', 'reason', '');
+p = struct('disposition', row.disposition, 'route', 'none', 'reason', '');
 if ~known || isempty(row.tandem_run_key)
     fail('Disposition', ['The sweep scan ' row.scan_key ...
         ' has no sweep or no known disposition.']);
@@ -354,8 +443,7 @@ end
 prefix = '';
 if strcmp(row.disposition, 'excluded')
     p.reason = 'excluded in the campaign table';
-    kept = strcmp(options.excluded, 'keep') && ...
-        any(strcmp(row.link_result, {'linked', 'no_record'}));
+    kept = strcmp(options.excluded, 'keep');
     if ~kept, return; end
     prefix = [p.reason ', '];
 end
@@ -363,7 +451,8 @@ complete = strcmp(row.link_result, 'linked') && ~isempty(row.db_record_id) && ..
     flag(row.route_a_eligible, 'route_a_eligible') && ...
     flag(row.raw_arrays_complete, 'raw_arrays_complete');
 if ~any(strcmp(row.link_result, {'linked', 'no_record'}))
-    fail('CampaignTable', ['The scan ' row.scan_key ' has no link result.']);
+    p.reason = [prefix 'link_unresolved'];
+    return
 end
 if complete
     p.route = 'A';
@@ -455,6 +544,71 @@ for d = 1:numel(names)
 end
 end
 
+function [records, databases, broken, bracket_broken, details] = read_kept( ...
+        rows, brackets, plan, cfg, broken)
+% Records of the rows that can be read. A failed batch is read one row at a...
+    % ...time, with each result retained and each failure named
+good = cellfun(@isempty, broken);
+bracket_broken = cell(size(brackets));
+details = struct('stage', {}, 'scan_key', {}, 'reason', {}, 'message', {});
+try
+    [records, databases] = read_databases(rows(good), brackets, plan(good), cfg);
+    return
+catch err
+    details(end+1) = failure_detail(err, 'database_batch', '');
+end
+% Index readable files once and pass only the matching file to each retry
+listed = {};
+if isfield(cfg.inputs, 'databases'), listed = cellstr(cfg.inputs.databases); end
+digests = cell(size(listed));
+for j = 1:numel(listed)
+    try
+        digests{j} = UTILS.FILE_SHA256(listed{j});
+    catch err
+        details(end+1) = failure_detail(err, 'database_index', '');
+        digests{j} = '';
+    end
+end
+records = containers.Map('KeyType', 'char', 'ValueType', 'any');
+databases = struct('name', {}, 'sha256', {});
+ids = find(good)';
+for j = 1:numel(ids)+numel(brackets)
+    try
+        if j <= numel(ids)
+            k = ids(j);
+            row = rows(k);
+        else
+            k = j-numel(ids);
+            row = brackets(k);
+        end
+        reader = cfg;
+        hit = find(strcmpi(digests, row.db_file_sha256) & ...
+            ~cellfun(@isempty, digests), 1);
+        reader.inputs.databases = listed(hit);
+        if j <= numel(ids)
+            [one, sources] = read_databases(row, brackets([]), plan(k), reader);
+        else
+            [one, sources] = read_databases(rows([]), row, plan([]), reader);
+        end
+        for key = keys(one)
+            records(key{1}) = one(key{1});
+        end
+        for source = sources
+            if ~any(strcmp({databases.sha256}, source.sha256))
+                databases(end+1) = source; %#ok<AGROW>
+            end
+        end
+    catch err
+        details(end+1) = failure_detail(err, 'database_scan', row.scan_key);
+        if j <= numel(ids)
+            broken{k} = details(end).reason;
+        else
+            bracket_broken{k} = details(end).reason;
+        end
+    end
+end
+end
+
 function key = record_key(digest, id)
 % Key of one record, the database digest and the record id
 key = sprintf('%s:%d', lower(digest), id);
@@ -508,7 +662,7 @@ used = struct('name', {}, 'sha256', {});
 geometry = [];
 % Setpoint of the table also for a scan without a route, NaN when blank
 scan.setpoint_nm = str2double(row.aac_setpoint_nm);
-if isempty(p.route), return; end
+if isempty(p.route) || strcmp(p.route, 'none'), return; end
 scan.setpoint_nm = number(row.aac_setpoint_nm, 'aac_setpoint_nm');
 if strcmp(p.route, 'A')
     record = records(record_key(row.db_file_sha256, ...
@@ -919,7 +1073,8 @@ if ~isempty(absent)
 end
 end
 
-function totals = bracket_totals(brackets, records, config_path, cfg, model)
+function [totals, details] = bracket_totals(brackets, records, config_path, cfg, model, ...
+        keep, broken)
 % Time, total with its variance, settings, gas state and saved state of...
     % ...every bracket scan, an SMPS-only scan with a complete record. The...
     % ...total is the sum of the bin rates c/V, V the live-time volume of a...
@@ -930,37 +1085,48 @@ function totals = bracket_totals(brackets, records, config_path, cfg, model)
 totals = struct('scan_key', {brackets.scan_key}, 'stamp', [], 'total', [], ...
     'variance', [], 'settings', '', 'gas', [], 'state', [], ...
     'flags', {{}}, 'reasons', [], 'geometry', []);
+details = struct('stage', {}, 'scan_key', {}, 'reason', {}, 'message', {});
 if isempty(brackets), return; end
 gamma2 = coefficient(model, 'gamma2_cm6_inv');
 tau2 = coefficient(model, 'tau_within2_ratio2');
 for k = 1:numel(brackets)
-    b = brackets(k);
-    record = records(record_key(b.db_file_sha256, ...
-        integer(b.db_record_id, 'db_record_id')));
-    [obs, c, flags, d, totals(k).geometry] = record_observation(record, b, ...
-        config_path, cfg);
-    counts = obs.values(:);
-    volume = obs.sample_volume_cm3(:);
-    rate = counts./volume;
-    if any(~(volume > 0)) || any(~isfinite(rate))
-        fail('Brackets', ['The bracket scan ' b.scan_key ...
-            ' has a bin without a finite rate.']);
+    if ~isempty(broken{k})
+        totals(k).flags = {['bracket_failed ' broken{k}]};
+        continue
     end
-    % Weights of the nominal bin volumes, flow times bin time over dilution
-    nominal = repmat(c.scan.counting_flow_lpm*1000/60*obs.bin_time_s/ ...
-        obs.dilution_factor_ratio, size(counts));
-    weights = nominal/sum(nominal);
-    totals(k).stamp = record.timestamp;
-    totals(k).total = sum(weights.*rate);
-    % Variance of the total, the bin variance of scan_variance with the...
-        % ...counts in place of their expectation, the bins independent...
-        % ...(cm^-6)
-    totals(k).variance = sum(weights.^2.*(max(counts, ...
-        c.variance.floor_counts)+gamma2*volume.^2+tau2*counts.^2)./volume.^2);
-    totals(k).settings = settings_key(c, obs, weights);
-    totals(k).gas = gas_state(c);
-    [totals(k).state, totals(k).reasons] = saved_state(c, d);
-    totals(k).flags = flags;
+    try
+        b = brackets(k);
+        record = records(record_key(b.db_file_sha256, ...
+            integer(b.db_record_id, 'db_record_id')));
+        [obs, c, flags, d, totals(k).geometry] = record_observation(record, b, ...
+            config_path, cfg);
+        counts = obs.values(:);
+        volume = obs.sample_volume_cm3(:);
+        rate = counts./volume;
+        if any(~(volume > 0)) || any(~isfinite(rate))
+            fail('Brackets', ['The bracket scan ' b.scan_key ...
+                ' has a bin without a finite rate.']);
+        end
+        % Weights of the nominal bin volumes, flow times bin time over dilution
+        nominal = repmat(c.scan.counting_flow_lpm*1000/60*obs.bin_time_s/ ...
+            obs.dilution_factor_ratio, size(counts));
+        weights = nominal/sum(nominal);
+        totals(k).stamp = record.timestamp;
+        totals(k).total = sum(weights.*rate);
+        % Variance of the total, the bin variance of scan_variance with the...
+            % ...counts in place of their expectation, the bins independent...
+            % ...(cm^-6)
+        totals(k).variance = sum(weights.^2.*(max(counts, ...
+            c.variance.floor_counts)+gamma2*volume.^2+tau2*counts.^2)./volume.^2);
+        totals(k).settings = settings_key(c, obs, weights);
+        totals(k).gas = gas_state(c);
+        [totals(k).state, totals(k).reasons] = saved_state(c, d);
+        totals(k).flags = flags;
+    catch err
+        if ~keep, rethrow(err); end
+        details(end+1) = failure_detail(err, 'bracket', brackets(k).scan_key);
+        totals(k).flags = {['bracket_failed ' details(end).reason]};
+    end
 end
 end
 
@@ -1094,11 +1260,13 @@ end
 
 function options = step_options(options)
 % Reading options with their defaults, which give the full reading
-defaults = struct('trend', true, 'excluded', 'exclude', 'fallback', true);
+defaults = struct('trend', true, 'excluded', 'exclude', 'fallback', true, ...
+    'failed', 'stop');
 if isempty(options), options = struct(); end
 if ~isstruct(options) || ~isscalar(options) || ...
         any(~ismember(fieldnames(options), fieldnames(defaults)))
-    fail('Options', 'Use a scalar options structure with trend, excluded and fallback.');
+    fail('Options', ['Use a scalar options structure with trend, excluded, ' ...
+        'fallback and failed.']);
 end
 for key = fieldnames(defaults)'
     if ~isfield(options, key{1}), options.(key{1}) = defaults.(key{1}); end
@@ -1106,9 +1274,10 @@ end
 if ~islogical(options.trend) || ~isscalar(options.trend) || ...
         ~islogical(options.fallback) || ~isscalar(options.fallback) || ...
         ~(ischar(options.excluded) && ...
-        any(strcmp(options.excluded, {'exclude', 'keep'})))
+        any(strcmp(options.excluded, {'exclude', 'keep'}))) || ...
+        ~any(strcmp(options.failed, {'stop', 'keep'}))
     fail('Options', ['trend and fallback must be logical, excluded must ' ...
-        'be exclude or keep.']);
+        'be exclude or keep and failed stop or keep.']);
 end
 end
 

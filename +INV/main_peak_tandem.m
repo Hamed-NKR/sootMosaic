@@ -11,9 +11,8 @@ function result = main_peak_tandem(config_path, opts)
 %     Sweeps: Sweeps in the contract of main_inv_tandem (key, condition_id,...
 %         ...campaign_id, day, use and scans with scan_key, step_key,...
 %         ...step_order, setpoint_nm, disposition, route, observation, config,...
-%         ...exclusion and flags), which replace the campaign table. A...
-%         ...supplied scan with neither a route A record nor a...
-%         ...missing-record reason in its exclusion gets no row
+%         ...exclusion and flags), which replace the campaign table....
+%         ...Every supplied scan retains its row and setpoint
 % Outputs:
 %     result: Structure with rows, the scan and setpoint rows of every sweep...
 %         ...as one table, every logged scan of a campaign table included,...
@@ -22,7 +21,9 @@ function result = main_peak_tandem(config_path, opts)
 %         ...reasons, record, the run record, files,...
 %         ...the names of the files written, and output_dir. Each sweep writes...
 %         ...<day>_<sweep name>_peak.csv, the run writes inv_peak_fits.csv,...
-%         ...inv_peak_doubtful.csv and inv_peak_run.json
+%         ...inv_peak_doubtful.csv and inv_peak_run.json. diagnostics keeps...
+%         ...full caught messages in memory. The diagnostic table and run...
+%         ...record carry only fixed reasons
 % ----------------------------------------------------------------------- %
 % Method: Every scan is one lognormal population in mobility diameter, its...
 %     ...count median taken as the mobility diameter of the setpoint,...
@@ -37,7 +38,14 @@ function result = main_peak_tandem(config_path, opts)
 %     ...Power law, Olfert and Rogak (2019). The uncertainty of the charge...
 %     ...fractions is not included. Two populations are fitted beside the...
 %     ...one and compared by the Bayesian information criterion (Schwarz...
-%     ...1978, Keribin 2000). Rules and stand-ins are described in...
+%     ...1978, Keribin 2000). With tandem.peak_curve smooth the size is the...
+%     ...highest point of a smooth curve through the counts, Sapkota et al....
+%     ...(2026, Supplement S3), see PEAK_CURVE, the sizes of a setpoint have...
+%     ...the limits of smooth_size, no lognormal population is fitted, and...
+%     ...the power laws are unweighted lines through every setpoint with a...
+%     ...size, with the cluster interval of Liang and Zeger (1986) over the...
+%     ...sweeps....
+%     ...Rules and stand-ins are described in...
 %     ...config/main_inv/DEFAULTS.md, section 18.
 
 if nargin < 1, config_path = ''; end
@@ -47,9 +55,11 @@ config_path = procedure_path(config_path);
 cfg = UTILS.LOAD_MAIN_INV_CONFIG(config_path);
 labels = calibration_labels(cfg, 'main_peak_tandem', config_path, [18, 18]);
 input = [];
+diagnostics = struct('stage', {}, 'scan_key', {}, 'reason', {}, 'message', {});
 if isempty(opts.Sweeps)
     reader = struct('trend', false, 'excluded', 'keep', 'fallback', false);
-    [sweeps, input] = campaign_steps(config_path, cfg, [], reader);
+    if is_smooth(cfg), reader.failed = 'keep'; end
+    [sweeps, input, diagnostics] = campaign_steps(config_path, cfg, [], reader);
 else
     sweeps = opts.Sweeps;
 end
@@ -73,31 +83,40 @@ fits = cell(numel(sweeps), 1);
 files = {};
 for s = 1:numel(sweeps)
     [scan_rows, peaks, larger] = scan_table(sweeps(s), cfg);
+    if ~isempty(peaks), diagnostics = [diagnostics, peaks.diagnostic]; end
     [point_rows, points] = setpoint_table(scan_rows, peaks, cfg);
     [~, larger_points] = setpoint_table(scan_rows, larger, cfg);
     listed = [scan_rows(:); point_rows(:)];
     if isempty(listed)
-        tables{s} = empty_rows(sweeps(s));
+        tables{s} = empty_rows(sweeps(s), cfg);
     else
         tables{s} = struct2table(listed, 'AsArray', true);
     end
     tables{s} = labelled(tables{s}, labels, 'flags');
-    fits{s} = labelled(fit_table(sweeps(s), points, larger_points, cfg), labels, '');
+    if ~is_smooth(cfg)
+        fits{s} = labelled(fit_table(sweeps(s), points, larger_points, cfg), labels, '');
+    end
     files{end+1} = [sweep_stem(sweeps(s)) '_peak.csv']; %#ok<AGROW>
     writetable(tables{s}, fullfile(folder, files{end}));
 end
 rows = vertcat(tables{:});
 fit_rows = vertcat(fits{:});
+if is_smooth(cfg), fit_rows = labelled(line_table(rows, cfg), labels, ''); end
 writetable(fit_rows, fullfile(folder, 'inv_peak_fits.csv'));
-doubtful = labelled(doubtful_table(rows), labels, '');
+doubtful = labelled(doubtful_table(rows, cfg), labels, '');
 writetable(doubtful, fullfile(folder, 'inv_peak_doubtful.csv'));
 record = run_record(cfg, input, rows, sweeps, labels);
+record.diagnostics = rmfield(diagnostics, 'message');
+if ~isempty(diagnostics)
+    files{end+1} = 'inv_peak_diagnostics.csv';
+    writetable(struct2table(record.diagnostics), fullfile(folder, files{end}));
+end
 fid = fopen(fullfile(folder, 'inv_peak_run.json'), 'w');
 fwrite(fid, jsonencode(record, 'PrettyPrint', true), 'char');
 fclose(fid);
 files = [files, {'inv_peak_fits.csv', 'inv_peak_doubtful.csv', 'inv_peak_run.json'}];
 result = struct('rows', rows, 'fits', fit_rows, 'doubtful', doubtful, 'record', record, ...
-    'files', {files}, 'output_dir', folder);
+    'files', {files}, 'output_dir', folder, 'diagnostics', diagnostics);
 end
 
 % ---------------------------------------------------------------------- %
@@ -164,14 +183,30 @@ larger = struct([]);
 z = sqrt(2)*erfinv(cfg.averaging.interval_level);
 for j = 1:numel(sweep.scans)
     scan = sweep.scans(j);
-    reason = char(get_field(scan, 'exclusion', ''));
-    missing = contains(reason, 'no complete raw record');
-    if ~(strcmp(scan.route, 'A') || missing), continue; end
     if strcmp(scan.route, 'A')
         p = peak_scan(scan, cfg);
     else
         p = empty_peak();
         p.flags = {'no_record'};
+    end
+    if is_smooth(cfg) && isempty(p.smooth)
+        p.ok = false;
+        p.flags{end+1} = 'scan_failed';
+        p.note = strtrim([p.note ' smooth_missing']);
+    end
+    given = reshape(cellstr(get_field(scan, 'flags', {})), 1, []);
+    bracket = given(startsWith(given, 'bracket_failed '));
+    if ~isempty(bracket)
+        p.flags{end+1} = 'bracket_failed';
+        reasons = {'bracket_mismatch', 'database_unreadable', 'record_missing', ...
+            'scan_unreadable'};
+        flags = cellfun(@(r) ['bracket_failed ' r], reasons, 'UniformOutput', false);
+        reasons = reasons(ismember(flags, bracket));
+        if isempty(reasons), reasons = {'bracket_mismatch'}; end
+        p.note = strtrim(strjoin([{p.note}, reasons], ' '));
+    end
+    if contains(char(get_field(scan, 'exclusion', '')), 'link_unresolved')
+        p.note = strtrim([p.note ' link_unresolved']);
     end
     peaks = [peaks, p]; %#ok<AGROW>
     if ~isempty(p.larger), p = p.larger; end
@@ -179,6 +214,11 @@ for j = 1:numel(sweep.scans)
     p = peaks(end);
     rows = [rows; scan_row(sweep, scan, p, z, cfg)]; %#ok<AGROW>
 end
+end
+
+function yes = is_smooth(cfg)
+% True where the size is the highest point of a smooth curve
+yes = strcmp(cfg.tandem.peak_curve, 'smooth');
 end
 
 function p = peak_scan(scan, cfg)
@@ -201,6 +241,7 @@ function p = peak_scan(scan, cfg)
     % ...particles with two charges leaves open which charge the counts...
     % ...carry, the scan is flat_fit with no value. Scans with few counts and...
     % ...large peaks are flagged and keep their values
+if is_smooth(cfg), p = kept_peak(scan, cfg); return; end
 p = empty_peak();
 o = scan.observation;
 c = scan.config;
@@ -262,6 +303,58 @@ p = peak_values(p, fit, dm, var_fit, scan, cfg);
 p = delay_response(p, o, c, at, group, dm);
 if p.dm_nm < counter_join_nm(cfg, scan), p.flags{end+1} = 'below_counter_plateau'; end
 p = population_values(p, two_population_fit(rows, fit), scan, cfg);
+end
+
+function p = kept_peak(scan, cfg)
+% Peak of one scan from its smooth curve with a fixed reason for a failure
+given = cellstr(get_field(scan, 'flags', {}));
+reasons = {'scan_unreadable', 'database_unreadable', 'record_missing'};
+note = strjoin(reasons(ismember(reasons, given)), ' ');
+if isempty(note), note = 'smooth_missing'; end
+diagnostic = struct('stage', {}, 'scan_key', {}, 'reason', {}, 'message', {});
+if ~isempty(scan.observation)
+    try
+        p = smooth_peak(scan, cfg);
+        return
+    catch err
+        diagnostic = failure_detail(err, 'smooth', scan.scan_key);
+        note = diagnostic.reason;
+    end
+end
+p = empty_peak();
+p.smooth = smooth_scan();
+p.flags = {p.smooth.flag};
+p.note = note;
+p.diagnostic = diagnostic;
+end
+
+function p = smooth_peak(scan, cfg)
+% Peak of one scan at the highest point of its smooth curve (smooth_scan)....
+    % ...Width, number, dispersion and the interval belong to the lognormal...
+    % ...population and stay empty. A highest point that is no peak leaves...
+    % ...the scan without a value, with its reason as the flag
+p = empty_peak();
+o = scan.observation;
+c = scan.config;
+s = c.si.scan;
+p.smooth = smooth_scan(o, c);
+p.smooth.rows = [];
+p.counts = p.smooth.counts;
+limit = flag_limits();
+if p.counts < limit.counts, p.flags = {'weak_scan'}; end
+if ~isempty(p.smooth.flag), p.flags{end+1} = p.smooth.flag; return; end
+dm = 1e-9*p.smooth.size_nm;
+if 1e9*dm > limit.dm_nm, p.flags{end+1} = 'large_peak'; end
+none = struct('sigma', NaN, 'number', NaN, 'dispersion', NaN);
+p = peak_values(p, none, dm, NaN, scan, cfg);
+% Density after k(dm) at any diameter (m), for the limits of the setpoint
+p.density = @(d) INV.RHO_EFF(scan.setpoint_nm*1e-9, d, s.aac_temperature_deg_c, ...
+    s.aac_pressure_kpa, c)./INV.CALIB_K(d, cfg);
+% The delay response takes the rows of the population fit
+at = find(~o.outside_ramp(:));
+group = ceil((1:numel(at))'/cfg.tandem.row_group_bins);
+p = delay_response(p, o, c, at, group, dm);
+if p.dm_nm < counter_join_nm(cfg, scan), p.flags{end+1} = 'below_counter_plateau'; end
 end
 
 function limit = flag_limits()
@@ -644,7 +737,24 @@ p = struct('ok', false, 'dm_nm', NaN, 'dm_ls_nm', NaN, 'gsd', NaN, ...
     'rho', NaN, 'slope_raw', NaN, 'slope_k', NaN, 'dlnrho_per_s', NaN, ...
     'delay_s', NaN, 'tube_length_cm', NaN, 'larger', [], 'populations', ...
     cell2struct(num2cell(NaN(numel(population_columns()), 1)), ...
-    population_columns()', 1), 'flags', {{}});
+    population_columns()', 1), 'smooth', [], 'density', [], 'note', '', 'flags', {{}}, ...
+    'diagnostic', struct('stage', {}, 'scan_key', {}, 'reason', {}, 'message', {}));
+end
+
+function [names, scan_names] = smooth_columns(cfg)
+% Columns of the smooth curve, none for the lognormal population. The first...
+    % ...ones belong to a scan, the omitted seconds and counts to a setpoint...
+    % ...as their sums, and the others to a setpoint (smooth_size)
+names = {};
+scan_names = {};
+if is_smooth(cfg)
+    scan_names = {'strength_1', 'strength_index_1', 'optimality_1', ...
+        'last_channel_nm', 'two_charges_nm', 'tail_share_1', ...
+        'omitted_seconds_1', 'omitted_counts_1'};
+    names = [scan_names, {'n_failed_1', 'n_empty_1', 'claim_95_1', ...
+        'size_own_rel', 'size_part_table_rel', 'size_part_soot_rel', ...
+        'size_part_width_rel', 'size_part_loss_rel', 'size_bias_rel'}];
+end
 end
 
 function names = part_columns()
@@ -700,11 +810,15 @@ end
 function row = scan_row(sweep, scan, p, z, cfg)
 % Table row of one scan, with its interval from the fit alone, z the normal...
     % ...quantile of the interval level
-row = blank_row(sweep, scan);
+row = blank_row(sweep, scan, cfg);
 row.row = 'scan';
 row.n_scans = 1;
 row.time_s = scan.time_s;
 row.counts_on_ramp = p.counts;
+if ~isempty(p.smooth)
+    [~, names] = smooth_columns(cfg);
+    for name = names, row.(name{1}) = p.smooth.(name{1}); end
+end
 for name = population_columns(), row.(name{1}) = p.populations.(name{1}); end
 if p.ok
     u = sqrt(p.var_lndm);
@@ -745,13 +859,15 @@ given = reshape(cellstr(get_field(scan, 'flags', {})), 1, []);
 stand_in = startsWith(given, {'aac_temperature_deg_c from', ...
     'aac_pressure_kpa from', 'dma_excess_flow_lpm from'});
 marks = {};
-if contains(char(get_field(scan, 'exclusion', '')), 'excluded in the campaign table')
+if strcmp(get_field(scan, 'disposition', ''), 'excluded') || ...
+        contains(char(get_field(scan, 'exclusion', '')), 'excluded in the campaign table')
     marks = {'excluded in the campaign table'};
 end
+if ~isempty(p.note), marks{end+1} = p.note; end
 row.notes = strjoin([marks, given(stand_in)], ' | ');
 end
 
-function row = blank_row(sweep, scan)
+function row = blank_row(sweep, scan, cfg)
 % Row with every column of the tables, empty
 row = struct('row', '', 'sweep_key', sweep.key, 'day', sweep.day, ...
     'condition_id', sweep.condition_id, 'campaign_id', sweep.campaign_id, ...
@@ -764,19 +880,20 @@ for name = [{'n_scans', 'dm_nm', 'dm_lo_nm', 'dm_hi_nm', ...
         'rho_sd_repeat_rel', 'dlnrho_per_s', ...
         'delay_s', 'tube_length_cm', 'dma_sheath_lpm', 'aac_sheath_lpm', ...
         'time_s', 'dma_resolution_1', 'aac_resolution_1'}, part_columns(), ...
-        population_columns()]
+        population_columns(), smooth_columns(cfg)]
     row.(name{1}) = NaN;
 end
+if is_smooth(cfg), row.size_class = ''; row.coverage_note = ''; end
 row.flags = '';
 row.notes = '';
 end
 
-function t = empty_rows(sweep)
+function t = empty_rows(sweep, cfg)
 % Table of no rows with every column of the tables, built from two blank...
     % ...rows as a table of scans is, so the column types agree
 scan = struct('step_order', NaN, 'step_key', '', 'setpoint_nm', NaN, ...
     'scan_key', '');
-row = blank_row(sweep, scan);
+row = blank_row(sweep, scan, cfg);
 t = struct2table([row; row], 'AsArray', true);
 t(1:2, :) = [];
 end
@@ -795,6 +912,7 @@ keys = unique({scan_rows.step_key}, 'stable');
 for k = 1:numel(keys)
     use = find(strcmp({scan_rows.step_key}, keys{k}));
     [row, point] = step_row(scan_rows(use(1)), scan_rows(use), peaks(use), cfg);
+    if is_smooth(cfg), [row, point] = smooth_step(row, point, peaks(use)); end
     rows = [rows; row]; %#ok<AGROW>
     points(end+1) = point; %#ok<AGROW>
 end
@@ -823,11 +941,13 @@ for name = [{'dm_nm', 'dm_lo_nm', 'dm_hi_nm', 'dm_unweighted_nm', 'gsd_1', ...
         'rho_sd_fit_rel', 'rho_sd_repeat_rel', 'dlnrho_per_s', 'delay_s', ...
         'tube_length_cm', 'dma_sheath_lpm', 'aac_sheath_lpm', 'time_s', ...
         'dma_resolution_1', 'aac_resolution_1'}, part_columns(), ...
-        population_columns()]
+        population_columns(), smooth_columns(cfg)]
     row.(name{1}) = NaN;
 end
 if ~any(used)
     row.flags = strjoin(flags, ' ');
+    notes = unique({scan_rows.notes}, 'stable');
+    row.notes = strjoin(notes(~cellfun(@isempty, notes)), ' | ');
     point.row = row;
     return
 end
@@ -878,7 +998,7 @@ if any(contains({scan_rows(used).flags}, 'k_resolution_missing'))
     missing = {'k_resolution_missing'};
 end
 row.flags = strjoin([flags, missing], ' ');
-notes = unique(cellfun(@(t) t, {scan_rows(used).notes}, 'UniformOutput', false));
+notes = unique({scan_rows.notes}, 'stable');
 notes = notes(~cellfun(@isempty, notes));
 if n > 1 && isfinite(row.k_part_level_1)
     notes{end+1} = 'k_sd_rel and k_part approximate, from the mean over the scans';
@@ -889,6 +1009,67 @@ end
 row.notes = strjoin(notes, ' | ');
 point = struct('row', row, 'slope_raw', mean([ok.slope_raw]), ...
     'slope_k', mean([ok.slope_k]), 'u_lndm', u(1), 'flags', {flags});
+end
+
+function [row, point] = smooth_step(row, point, peaks)
+% Setpoint row with the class, the limits and the parts of smooth_size. Only a...
+    % ...record without any count is empty. A measured scan without a size...
+    % ...leaves the setpoint without one, its class and limits are stated....
+    % ...A setpoint whose scans all have a size keeps it in every class. The...
+    % ...density limits are the mean over the scans of the density at the...
+    % ...limits of the size, with zero where the size has no upper limit
+missing = arrayfun(@(p) isempty(p.smooth), peaks);
+for k = find(missing)
+    peaks(k).smooth = smooth_scan();
+    peaks(k).ok = false;
+end
+if any(missing)
+    row.flags = strtrim(strjoin(unique([strsplit(row.flags), {'scan_failed'}], ...
+        'stable'), ' '));
+    if ~contains(row.notes, 'smooth_missing')
+        row.notes = strtrim([row.notes ' smooth_missing']);
+    end
+    point.flags = unique([point.flags, {'scan_failed'}], 'stable');
+end
+empty = arrayfun(@(p) strcmp(p.smooth.flag, 'no_counts'), peaks);
+failed = ~[peaks(~empty).ok];
+read = peaks(~empty);
+r = smooth_size([read.smooth], failed, nnz(empty));
+row.n_failed_1 = nnz(failed);
+row.n_empty_1 = nnz(empty);
+row.size_class = r.class;
+row.claim_95_1 = r.claim_95_1;
+row.coverage_note = r.coverage_note;
+row.dm_lo_nm = r.lo_nm;
+row.dm_hi_nm = r.hi_nm;
+if ~isempty(read)
+    smooth = [read.smooth];
+    row.omitted_seconds_1 = sum([smooth.omitted_seconds_1]);
+    row.omitted_counts_1 = sum([smooth.omitted_counts_1]);
+end
+row.size_own_rel = r.own_rel;
+row.size_part_table_rel = r.shared_rel(1);
+row.size_part_soot_rel = r.shared_rel(2);
+row.size_part_width_rel = r.shared_rel(3);
+row.size_part_loss_rel = r.shared_rel(4);
+row.size_bias_rel = r.bias_rel;
+row.rho_lo_kg_m3 = NaN;
+row.rho_hi_kg_m3 = NaN;
+row.rho_sd_fit_rel = abs(point.slope_k)*r.own_rel;
+if isnan(r.size_nm)
+    for name = {'dm_nm', 'rho_raw_kg_m3', 'rho_kg_m3', 'k_1', 'mass_fg', ...
+            'rho_sd_repeat_rel'}
+        row.(name{1}) = NaN;
+    end
+else
+    at = @(nm) exp(mean(arrayfun(@(p) log(p.density(1e-9*nm)), read)));
+    row.rho_lo_kg_m3 = 0;
+    if isfinite(r.hi_nm)
+        row.rho_lo_kg_m3 = row.rho_kg_m3*at(r.hi_nm)/at(r.size_nm);
+    end
+    row.rho_hi_kg_m3 = row.rho_kg_m3*at(r.lo_nm)/at(r.size_nm);
+end
+point.row = row;
 end
 
 % ---------------------------------------------------------------------- %
@@ -917,6 +1098,100 @@ for density = {'raw', 'k'}
     end
 end
 t = struct2table(t(:), 'AsArray', true);
+end
+
+function t = line_table(rows, cfg)
+% Power laws of the smooth curve, one line per sweep and one per condition over...
+    % ...its sweeps, on the raw and the k(dm) densities. Every setpoint with a...
+    % ...size takes part with the same weight, whatever its class or flags....
+    % ...A setpoint with only a limit stands in the table. n_without_size...
+    % ...counts those without a size, and without_size names each with its...
+    % ...sweep, setpoint, class and limits
+t = struct([]);
+point = rows(strcmp(rows.row, 'setpoint'), :);
+keys = unique(point.sweep_key, 'stable')';
+conditions = unique(point.condition_id, 'stable')';
+groups = [repmat({'sweep'}, 1, numel(keys)), repmat({'condition'}, 1, ...
+    numel(conditions)); keys, conditions];
+for k = 1:size(groups, 2)
+    of = point.sweep_key;
+    if strcmp(groups{1, k}, 'condition'), of = point.condition_id; end
+    use = point(strcmp(of, groups{2, k}), :);
+    for density = {'raw', 'k'}
+        rho = use.rho_kg_m3;
+        if strcmp(density{1}, 'raw'), rho = use.rho_raw_kg_m3; end
+        line = one_line(use.dm_nm, rho, use.sweep_key, cfg);
+        line.without_size = limits_text(use(isnan(use.dm_nm), :));
+        names = {groups{1, k}, strjoin(unique(use.sweep_key, 'stable')', ' '), ...
+            use.condition_id{1}, density{1}};
+        line = cell2struct([names'; struct2cell(line)], [{'scope'; ...
+            'sweep_key'; 'condition_id'; 'density'}; fieldnames(line)], 1);
+        t = [t; line]; %#ok<AGROW>
+    end
+end
+t = struct2table(t, 'AsArray', true);
+end
+
+function text = limits_text(rows)
+% Setpoints without a size, each with what is known about it
+text = cell(height(rows), 1);
+for k = 1:height(rows)
+    text{k} = sprintf('%s %g nm %s %.4g to %.4g nm', rows.sweep_key{k}, ...
+        rows.setpoint_nm(k), rows.size_class{k}, rows.dm_lo_nm(k), rows.dm_hi_nm(k));
+end
+text = strjoin(text, ' | ');
+end
+
+function r = one_line(dm, rho, sweep, cfg)
+% Unweighted line of log10 rho on log10 dm. Dm_lo and Dm_hi are the interval of...
+    % ...independent points (Student t on n - 2), Dm_sweep_lo and Dm_sweep_hi...
+    % ...the one over the sweeps as clusters (Liang and Zeger 1986) with the...
+    % ...factor G/(G-1) (n-1)/(n-2) and t on G - 1 degrees of freedom...
+    % ...(Cameron and Miller 2015), for two sweeps or more, and likewise for...
+    % ...the density at the reference diameter. They hold the scatter of the...
+    % ...points alone. The shared parts of the size and of k(dm) stand in the...
+    % ...setpoint rows
+ref = cfg.tandem.power_law.reference_dm_nm;
+has = isfinite(dm) & isfinite(rho);
+r = struct('n_points', nnz(has), 'n_without_size', nnz(~has), 'n_sweeps', ...
+    numel(unique(sweep(has))), 'Dm', NaN, 'Dm_lo', NaN, 'Dm_hi', NaN, ...
+    'Dm_sweep_lo', NaN, 'Dm_sweep_hi', NaN, 'rho_ref_kg_m3', NaN, ...
+    'rho_ref_lo_kg_m3', NaN, 'rho_ref_hi_kg_m3', NaN, ...
+    'rho_ref_sweep_lo_kg_m3', NaN, 'rho_ref_sweep_hi_kg_m3', NaN, ...
+    'rho_100_kg_m3', NaN);
+n = r.n_points;
+x = [ones(n, 1), log10(dm(has)/ref)];
+y = log10(rho(has));
+if n < 2 || rank(x) < 2, return; end
+b = x\y;
+r.Dm = b(2)+3;
+r.rho_ref_kg_m3 = 10^b(1);
+r.rho_100_kg_m3 = 10^(b(1)+b(2)*log10(100/ref));
+if n < 3, return; end
+bread = inv(x'*x);
+e = y-x*b;
+level = cfg.averaging.interval_level;
+half = student(level, n-2)*sqrt(diag(bread)*sum(e.^2)/(n-2));
+r.Dm_lo = r.Dm-half(2);
+r.Dm_hi = r.Dm+half(2);
+r.rho_ref_lo_kg_m3 = 10^(b(1)-half(1));
+r.rho_ref_hi_kg_m3 = 10^(b(1)+half(1));
+g = r.n_sweeps;
+if g < 2, return; end
+[~, ~, cluster] = unique(sweep(has));
+score = [accumarray(cluster, x(:, 1).*e), accumarray(cluster, x(:, 2).*e)];
+cover = g/(g-1)*(n-1)/(n-2)*bread*(score'*score)*bread;
+half = student(level, g-1)*sqrt(diag(cover));
+r.Dm_sweep_lo = r.Dm-half(2);
+r.Dm_sweep_hi = r.Dm+half(2);
+r.rho_ref_sweep_lo_kg_m3 = 10^(b(1)-half(1));
+r.rho_ref_sweep_hi_kg_m3 = 10^(b(1)+half(1));
+end
+
+function t = student(level, dof)
+% Two-sided Student quantile from the incomplete beta function
+y = betaincinv(1-level, dof/2, 0.5);
+t = sqrt(dof*(1-y)/y);
 end
 
 function r = one_fit(sweep, use, density, population, flag_set, cfg)
@@ -981,16 +1256,22 @@ end
 % ---------------------------------------------------------------------- %
 % Doubtful scans and run record
 
-function names = quality_flags()
-% Flags that list a scan as doubtful
+function names = quality_flags(cfg)
+% Flags that list a scan as doubtful, with the reasons of PEAK_CURVE for a...
+    % ...highest point that is no peak where the smooth curve is in use
 names = {'clipped', 'dispersion', 'not_converged', 'flat_fit', 'weak_scan', ...
     'large_peak', 'below_counter_plateau', 'k_out_of_range', 'no_record'};
+if is_smooth(cfg)
+    names = [names, {'strength_at_end', 'highest_at_lower_end', ...
+        'highest_at_upper_end', 'no_counts', 'no_usable_counts', 'scan_failed', ...
+        'bracket_failed'}];
+end
 end
 
-function t = doubtful_table(rows)
+function t = doubtful_table(rows, cfg)
 % Scans that carry a quality flag with the flags as their reasons. They keep...
     % ...their rows, the list is for a second look
-names = quality_flags();
+names = quality_flags(cfg);
 scan = rows(strcmp(rows.row, 'scan'), :);
 reasons = cellfun(@(f) strjoin(reshape(intersect(strsplit(f, ' '), names, ...
     'stable'), 1, []), ' '), scan.flags, 'UniformOutput', false);
@@ -1006,7 +1287,7 @@ function record = run_record(cfg, input, rows, sweeps, labels)
     % ...rows for single_scan, which only a step carries), the charge laws...
     % ...and recorded particle polarities, the curve of k(dm) and the...
     % ...source of its uncertainty, which the intervals leave out
-names = [quality_flags(), {'single_scan', 'k_resolution_missing'}];
+names = [quality_flags(cfg), {'single_scan', 'k_resolution_missing'}];
 counts = zeros(size(names));
 for k = 1:numel(names)
     kind = 'scan';
@@ -1052,6 +1333,23 @@ else
     notes{end+1} = ['An uncertainty of k(dm) is configured and not applied, ' ...
         'the intervals and power laws hold the fit and repeat terms only. ' ...
         'k_sd_rel of a setpoint whose scans differ in it is approximate.'];
+end
+if is_smooth(cfg)
+    settings.peak_curve = cfg.tandem.peak_curve;
+    point = strcmp(rows.row, 'setpoint');
+    settings.setpoints_without_size = nnz(isnan(rows.dm_nm(point)));
+    settings.omitted_seconds = sum(rows.omitted_seconds_1(scan), 'omitnan');
+    settings.omitted_counts = sum(rows.omitted_counts_1(scan), 'omitnan');
+    notes{2} = ['The limits of a setpoint hold two alternatives of the charge ' ...
+        'fractions, another table and the shares measured on soot from 70 to ' ...
+        '309 nm, held constant outside.'];
+    notes = regexprep(notes, ['[.,] [Tt]he intervals and power laws hold the ' ...
+        'fit and repeat terms only'], '');
+    notes{end+1} = ['The size is the highest point of a smooth curve whose ends ' ...
+        'are drawn to zero. Losses and counting efficiency are not used. The ' ...
+        'intervals of the power laws hold the scatter of the points alone, and ' ...
+        'the shared parts of the size and of k(dm) stand in the setpoint rows. ' ...
+        'A single scan has no interval.'];
 end
 record = struct('sweeps', {{sweeps.key}}, 'scan_rows', nnz(strcmp(rows.row, 'scan')), ...
     'setpoint_rows', nnz(strcmp(rows.row, 'setpoint')), 'flag_names', {names}, ...

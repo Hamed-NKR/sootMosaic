@@ -8,7 +8,8 @@ function report = TEST_INV_REGULARIZATION()
 % ----------------------------------------------------------------------- %
 % Method: Sipkens et al. (2020, part II, Eqs. 30-34);
 %     ...Golub et al. (1979); Hansen (2000);
-%     ...Groetsch (1984, Eq. 3.3.3).
+%     ...Groetsch (1984, Eq. 3.3.3). Smooth curve of a scan, Sipkens et al....
+%     ...(2020, part II, Eqs. 38, 40 and 41).
 % Original synthetic tests; no external source text adopted.
 
 tests = {@logdet_small, @logdet_underflow, @two_by_two, @lambda_peak, ...
@@ -16,7 +17,8 @@ tests = {@logdet_small, @logdet_underflow, @two_by_two, @lambda_peak, ...
     @pooled_families, ...
     @length_average, @widening, @refinement, @unresolved, ...
     @cross_checks, @gcv_underflow, @undefined_checks, @posterior_mixture, ...
-    @variance_passes, @refusals};
+    @variance_passes, @refusals, @smooth_letter, @smooth_peak, ...
+    @smooth_list, @smooth_ends, @smooth_refusals, @smooth_retry};
 names = {'small log determinants', 'underflow determinant', ...
     'equations 30 to 34', 'lambda grid maximum', ...
     'Gaussian evidence and nonnegative mode', 'rectangular evidence', ...
@@ -25,7 +27,11 @@ names = {'small log determinants', 'underflow determinant', ...
     'two-decade widening', 'posterior refinement and tails', ...
     'finite search limits', 'three lambda cross-checks', 'GCV underflow', ...
     'undefined cross-checks', 'posterior mixture interface', ...
-    'two-pass variance interface', 'input refusals'};
+    'two-pass variance interface', 'input refusals', ...
+    'smooth curve against the printed equations', ...
+    'highest point of a known distribution', ...
+    'longer list of strengths', 'highest point at an end', ...
+    'refusals of the smooth curve', 'forced retry and failed solve'};
 report = repmat(struct('name', '', 'pass', false), numel(tests), 1);
 try
     for k = 1:numel(tests)
@@ -316,6 +322,150 @@ expect(@() INV.BAYESF(eye(2), [2; 0], 2, opts), 'sootMosaic:BAYESF:Grid');
 expect(@() INV.BAYESF(zeros(2), [2; 0], 2), 'sootMosaic:BAYESF:Input');
 expect(@() INV.LAMBDA_XCHECK(eye(2), [2; 0], zeros(2), [.5, 1, 2]), ...
     'sootMosaic:LAMBDA_XCHECK:Prior');
+end
+
+function smooth_letter()
+% Every strength of the list solved by the built-in solver, its evidence from...
+    % ...full determinants of the normal equations. The curve function finds...
+    % ...the same strength and cell, with and without its shortcut
+[a, n] = smooth_fixture(70, 8e3, 5);
+cells = size(a, 2);
+weight = 1./sqrt(max(n, 1));
+as = a.*weight;
+b = n.*weight;
+l = full(spdiags(ones(cells, 1)*[1 -2 1], -1:1, cells, cells));
+l(1, 2) = 0;
+l(end, end-1) = 0;
+strength = norm(as/l)*logspace(-5, -1, 80);
+evidence = zeros(1, 80);
+cell_of = zeros(1, 80);
+for k = 1:80
+    x = lsqnonneg([as; strength(k)*l], [b; zeros(cells, 1)], ...
+        optimset('Display', 'off', 'TolX', 1e-13));
+    evidence(k) = cells*log(strength(k))- ...
+        INV.LOGDET(as'*as+strength(k)^2*(l'*l))/2- ...
+        (norm(as*x-b)^2+strength(k)^2*norm(l*x)^2)/2;
+    [~, cell_of(k)] = max(x);
+end
+[~, best] = max(evidence);
+[x, r] = INV.PEAK_CURVE(a, n);
+[y, all_of] = INV.PEAK_CURVE(a, n, true);
+check(r.strength_index == best && r.cell == cell_of(best) && isempty(r.flag));
+check(r.strength_count == 80 && all_of.solve_count == 80 && ...
+    r.solve_count < 80 && all_of.strength_index == best);
+near(r.strength, strength(best), 1e-9*strength(best));
+near(x, y, 1e-9*max(y));
+check(all(x >= 0) && r.optimality_1 <= 1);
+end
+
+function smooth_peak()
+% The highest point of a lognormal distribution comes back within one cell...
+    % ...from counts without noise, and within three from Poisson counts
+for seed = {[], 3}
+    [a, n, truth] = smooth_fixture(60, 5e5, seed{1});
+    [~, r] = INV.PEAK_CURVE(a, n);
+    check(isempty(r.flag) && abs(r.cell-truth) <= 1+2*~isempty(seed{1}));
+end
+end
+
+function smooth_list()
+% Counts that ask for more smoothing than the first list holds lengthen it...
+    % ...once, at the same spacing. Entries of the response at the end of the...
+    % ...range of the arithmetic leave the curve as it is
+[a, n] = smooth_fixture(60, 12, 2);
+[x, r] = INV.PEAK_CURVE(a, n);
+check(r.strength_count == 160 && ~isempty(x));
+a(a == 0) = 1000*2^-1074;
+y = INV.PEAK_CURVE(a, n);
+check(isequal(x, y));
+end
+
+function smooth_ends()
+% A distribution that still rises at an end of the cells has no peak. The...
+    % ...curve stays, with the reason in the flag. The mirrored cells give...
+    % ...the other end
+[a, ~] = smooth_fixture(60, 1e5, []);
+cells = size(a, 2);
+rising = a*exp((1:cells)'/8);
+n = round(1e5*rising/sum(rising));
+[x, r] = INV.PEAK_CURVE(a, n);
+check(strcmp(r.flag, 'highest_at_upper_end') && r.cell >= cells-1 && ~isempty(x));
+[~, r] = INV.PEAK_CURVE(fliplr(a), n);
+check(strcmp(r.flag, 'highest_at_lower_end') && r.cell <= 2);
+end
+
+function smooth_refusals()
+[a, n] = smooth_fixture(60, 1e4, []);
+id = 'sootMosaic:PEAK_CURVE:Input';
+expect(@() INV.PEAK_CURVE(a, zeros(size(n))), id);
+expect(@() INV.PEAK_CURVE(a, n'), id);
+expect(@() INV.PEAK_CURVE(a, -n), id);
+expect(@() INV.PEAK_CURVE(0*a, n), id);
+end
+
+function smooth_retry()
+% Altered copies of the curve function. One refuses every first solve, so each...
+    % ...curve comes from the second solver and finds the same cell. In the...
+    % ...other the second solver stops as well, and the reading is a failure...
+    % ...without a curve
+[a, n] = smooth_fixture(70, 8e3, 5);
+[x, r] = INV.PEAK_CURVE(a, n);
+home = tempname;
+here = pwd;
+back = onCleanup(@() leave(here, home));
+copyfile(fullfile(fileparts(fileparts(mfilename('fullpath'))), '+INV'), ...
+    fullfile(home, '+INV'));
+file = fullfile(home, '+INV', 'PEAK_CURVE.m');
+text = fileread(file);
+first = 'if gap <= 1, return; end';
+second = 'x = INV.LSQ(system, data);';
+check(count(text, first) == 2 && count(text, second) == 1);
+retry = strrep(text, first, '');
+for k = 1:2
+    if k == 2
+        retry = strrep(retry, second, 'error(''sootMosaic:LSQ:Test'', ''Refused.'');');
+    end
+    fid = fopen(file, 'w');
+    fwrite(fid, retry, 'char');
+    fclose(fid);
+    cd(home);
+    clear('INV.PEAK_CURVE');
+    rehash;
+    check(startsWith(which('INV.PEAK_CURVE'), home));
+    [y, q] = INV.PEAK_CURVE(a, n);
+    cd(here);
+    if k == 1
+        check(q.cell == r.cell && q.strength_index == r.strength_index);
+        near(y, x, 1e-5*max(x));
+    else
+        check(isempty(y) && strcmp(q.flag, 'not_converged') && isnan(q.strength));
+    end
+end
+end
+
+function leave(here, home)
+% Back to the folder of the start, then the copy removed
+cd(here);
+clear('INV.PEAK_CURVE');
+if isfolder(home), rmdir(home, 's'); end
+end
+
+function [a, n, truth] = smooth_fixture(truth, total, seed)
+% Counts of 40 rows behind a triangular response with a second charge at 45...
+    % ...cells larger size, from a bell of width 8 cells at the cell truth of...
+    % ...120, in Poisson counts for a seed and as expected counts without one
+cells = 120;
+center = linspace(10, 100, 40)';
+tent = @(u) max(1-abs(u)/4, 0);
+a = tent((1:cells)-center)+0.3*tent((1:cells)-center-45);
+n = a*exp(-((1:cells)'-truth).^2/(2*8^2));
+n = total*n/sum(n);
+if ~isempty(seed)
+    saved = rng;
+    restore = onCleanup(@() rng(saved));
+    rng(seed, 'twister');
+    n = poissrnd(n);
+end
 end
 
 function opts = fixture()

@@ -470,7 +470,7 @@ result = INV.main_peak_tandem('config/main_inv/main_inv_config.local.json', ...
   the flag `flat_fit`. A second estimate by least squares of unweighted
   residuals is written beside it and never used.
 - Charges. The charge law is `charging.model`. The uncertainty of the charge
-  fractions is not included.
+  fractions is not included in the interval of the lognormal population.
 - Two populations. A second fit with two populations is compared with the
   first by the Bayesian information criterion. Where it supports two
   (`populations_1` is 2) the row gains diameter, width, number share and
@@ -508,9 +508,46 @@ result = INV.main_peak_tandem('config/main_inv/main_inv_config.local.json', ...
   steps, and `converged` empty when fewer than two setpoints leave no fit to
   try.
 
+- Smooth curve. With `tandem.peak_curve` set to `smooth` the size of a scan is
+  the highest point of a smooth distribution without an assumed form, from
+  `INV.PEAK_CURVE`. The columns of width, number, dispersion and two
+  populations stay empty, and a scan has no interval. A setpoint has the
+  columns below. Use it with `charging.model` set to `soft_xray_fuchs`, which
+  has every charge of the response at every size. A scan takes about 10 to
+  40 s. Rules, values and their test stand in
+  [Smooth curve of the peak-only pass](../config/main_inv/DEFAULTS.md#smooth-curve-of-the-peak-only-pass).
+
+```json
+"tandem": { "peak_curve": "smooth" },
+"charging": { "model": "soft_xray_fuchs" }
+```
+
+| Columns with `smooth` | Meaning |
+| --- | --- |
+| `dm_lo_nm`, `dm_hi_nm`, `size_class` | Limits of the size of a setpoint and the class they come from |
+| `claim_95_1`, `coverage_note` | One where the limits held in at least 95 percent of the test cases of every response by itself, and the responses for which they did and did not |
+| `size_own_rel`, `size_part_..._rel`, `size_bias_rel` | Parts of the error of ln dm, the one of the setpoint alone, the four shared ones with their signs, and the mean error |
+| `n_failed_1`, `n_empty_1` | Failed scans, including missing smooth results, and records explicitly marked `no_counts` |
+| `omitted_seconds_1`, `omitted_counts_1` | Seconds of the ramp without a covered voltage history, and their counts |
+| `strength_1`, `strength_index_1`, `optimality_1`, `last_channel_nm`, `two_charges_nm`, `tail_share_1` | Smoothing strength, its place in the list and the accuracy of the curve, the sizes of one and of two charges at the end of the ramp, and the share of counts there |
+
+With `smooth` the power laws are unweighted lines through every setpoint with a
+size, flagged ones too. `without_size` names
+the others, and `n_without_size` counts them. A setpoint with only a limit
+stays beside the fit and contributes no point to it. `scope`
+is `sweep` or `condition`. Their intervals hold the scatter of
+the points alone. The shared parts enter a derived quantity by one draw of each
+variable for all setpoints, with ln dm moved by the sum of the parts and by
+`size_bias_rel`, as in the example for k(dm) below.
+
 Every scan keeps its row, and a flag is text in the `flags` column that
-passes to its setpoint row. A scan with a flag stays in the setpoint means
-and is listed in the doubtful file for a second look.
+passes to its setpoint row. A scan with a flag and a size stays in the setpoint
+means and is listed in the doubtful file for a second look. With `smooth` a
+failed scan leaves its setpoint without a size. A missing smooth result is
+`scan_failed` with its reason in `notes`, never an empty scan. The run record
+counts these flags. A bracket failure keeps the measured observation with
+`bracket_failed` and its reason. A failed database batch falls back to individual
+records, retaining every successful read and every failed row.
 
 | Flag | Meaning |
 | --- | --- |
@@ -525,6 +562,10 @@ and is listed in the doubtful file for a second look.
 | `no_record` | The scan has no complete raw record |
 | `k_resolution_missing` | A classifier resolution is not recorded, so the uncertainty of k(dm) of the row is empty. The density stays, and so does its place in the power laws without flagged points |
 | `single_scan` | The step holds one scan, its interval has no repeat term |
+| `strength_at_end`, `highest_at_lower_end`, `highest_at_upper_end` | Smooth curve only. The best strength lies at an end of its list, or the highest point at an end of the cells, so there is no peak and the values stay empty |
+| `no_counts` | Smooth curve only. The record holds no count at all, and the setpoint takes its other scans |
+| `no_usable_counts`, `scan_failed` | Smooth curve only. The record has counts, but none on a second with a covered voltage history, or the scan stopped with the error in `notes`. The setpoint has no size |
+| `bracket_failed` | Smooth curve only. The bracket check or reading failed. The observation and any size remain, with the reason in `notes` |
 
 The pass ignores the AAC transfer function, the slope of the size
 distribution across the setpoint, the impactor and the scan mixing beyond
@@ -723,6 +764,7 @@ Each file is under `+INV/`. Function help gives the arguments and units.
 | File | Purpose |
 | --- | --- |
 | `PEAK_FIT.m` | Latent lognormal peak fitting |
+| `PEAK_CURVE.m` | Smooth distribution of one scan and its highest point |
 | `MOMENTS.m` | Scan-window moments and tail bounds |
 | `STAT_RESPONSE.m` | Statistic response diagnostics |
 | `DIAGNOSE.m` | Per-scan diagnostics and the release predicate |

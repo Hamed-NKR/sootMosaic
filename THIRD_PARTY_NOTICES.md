@@ -364,5 +364,14 @@ Every modification group is dated 19 Nov 2026 in the corresponding header.
 +INV/LAMBDA_XCHECK.m is a reimplementation from Golub et al. (1979),
 Hansen (2000) and Groetsch (1984, Eq. 3.3.3).
 No external source text is adopted into that file.
++INV/PEAK_CURVE.m implements the equations of README reference 20 (2020,
+part II, Eqs. 26, 38, 40 and 41, DOI 10.1016/j.jaerosci.2020.105565) and
+reference 17 (2026, Supplement S3, DOI 10.1016/j.jaerosci.2026.106768).
+Its two end rows use the zero-end form in reference 21
+(https://github.com/tsipkens/pydias, revision
+`9ad0a39f645f1ba17f3b401e5af1f5ccf0a95a49`, GPL-3), which requests the
+citation of reference 20. The charge tables for the limits of a setpoint
+are described in `config/main_inv/DEFAULTS.md`, sections 3 and 18.
+No external code is included in this function.
 +QA/TEST_INV_REGULARIZATION.m contains original synthetic checks of
 Sipkens et al. (2020, part II, Eqs. 30-34) and those cross-check methods.

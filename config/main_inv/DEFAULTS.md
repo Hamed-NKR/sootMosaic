@@ -2525,8 +2525,10 @@ the raw counts, the estimate of Kiasadegh et al. (2026, Sec. 3.3 and Eqs. 29
 to 31). The particles of a setpoint are one lognormal population in mobility
 diameter, seen through single and multiple charges together. At large
 setpoints the multiply charged particles outnumber the singly charged ones
-on the ramp, and a single free peak follows them. It adds no configuration
-key. Its two flag limits are listed under Flags.
+on the ramp, and a single free peak follows them. Its one configuration key,
+`tandem.peak_curve`, takes `lognormal` for this population, the default, or
+`smooth` for the highest point of a smooth curve (Smooth curve below). Its two
+flag limits are listed under Flags.
 
 | Setting | Value and reason |
 | --- | --- |
@@ -2593,3 +2595,116 @@ range and would widen the SD of rho_ref of the power law after k(dm) and
 not that of Dm. Outside the range the value is doubled, and an uncertainty
 from a calibration data file changes with diameter, so either can also widen
 the SD of Dm.
+
+### Smooth curve of the peak-only pass
+
+With `tandem.peak_curve` set to `smooth` the size of a scan is the highest
+point of a smooth distribution recovered from its counts, the reading of
+Sapkota et al. (2026, Supplement S3) for soot behind an aerodynamic and a
+mobility classifier. No form of the distribution is assumed. The smoothing can
+still move a peak, and the error found with simulated scans is in the limits
+below. The size of a setpoint is the geometric mean over its scans.
+
+| Setting | Value and reason |
+| --- | --- |
+| Curve | Second-order Tikhonov regularization without negative values (Sipkens et al. 2020, part II, Eqs. 26 and 38), solved by `INV.PEAK_CURVE` |
+| Ends | The penalty draws both ends of the distribution to zero, since a number distribution goes to zero on both sides. It does not fix them there. Sapkota et al. (2026) do not state their choice. The rows of the two end cells hold the cell alone, the zero-end form of the public package pydias (commit 9ad0a39f645f1ba17f3b401e5af1f5ccf0a95a49, its default). `INV.TIKHONOV_LPR` takes in the neighbor of an end cell as well |
+| Weights | One over the square root of the counts of a row, at least one count |
+| Small entries | A weighted response below 5e-32 of its largest entry, the square of the machine epsilon, is zero. It changes no sum, and the exact scaling of the solver refuses entries near the end of the number range |
+| Strength | The largest evidence (Sipkens et al. 2020, part II, Eqs. 40 and 41 and Appendix C) among 80 strengths over four decades, 1e-5 to 1e-1 of the largest singular value of the weighted response against the second difference. A best value at an end lengthens the list once to 160 strengths over eight decades, 1e-7 to 10. The fit term uses the curve without negative values. A strength whose evidence without that condition lies below the best one found cannot win and is not solved |
+| Cells | 1000 equal cells in ln dm (Sapkota et al. 2026, Supplement S3), from 0.15 decades below the first channel of the ramp, so that the lower end lies outside the scan, to 2500 (1 - 1e-9) nm |
+| Upper end | 2500 nm is the end of the public charge tables of Niskanen et al. (2026). The factor keeps the last cell inside such a table |
+| Charges | One to ten charges of the recorded polarity from `charging.model`. Ten is the largest charge of the same tables |
+| Rows | Whole seconds whose center lies on the ramp. Each is the mean response of five voltages, interpolated in time from the voltage that classifies each bin, the command averaged over the transit window of the scan (section 5) |
+| Omitted seconds | A second of the ramp without a covered voltage history gives no row, since its voltage is not recorded. `omitted_seconds_1` and `omitted_counts_1` name them for each scan and setpoint, and the cells start where the ramp starts |
+| Response | Transfer function and charge fractions. Losses and counting efficiency are not used, and the effect of the diffusion loss is one of the shared parts below |
+| Accuracy of a solve | Optimality conditions within 1e-8 of the largest data term plus four roundings of the smoothing term. A curve beyond them is refined once, then `INV.LSQ` repeats the solve within 1e-6, and a refusal there leaves the scan without a size and the flag `not_converged`. `optimality_1` is the largest violation over its limit |
+| No peak | A best strength at an end of the longer list, or a highest point in the two cells at an end. The scan keeps its row with the reason as its flag |
+| Failed and empty scans | Only a record marked `no_counts` is empty. Its setpoint takes the other scans and counts as one of few counts. A missing smooth result, counts without a usable second (`no_usable_counts`), a scan without a peak or a reading error is a failure. `scan_failed` carries its reason in `notes`. A failed scan leaves its setpoint without a size. `n_failed_1` and `n_empty_1` give both numbers |
+| Bracket and database failures | With failed scans kept, a bracket failure leaves every observation in its sweep with `bracket_failed` and its reason. An unavailable trend stays NaN. A failed batch reads records individually and retains each successful result. The campaign summary counts `failed_scans` and `bracket_failed_scans`. No error adds a numerical uncertainty or substitutes a size |
+
+Limits of a setpoint. They come from simulated scans at the 96 setpoints of
+eight sweeps, with the ramp, counts and size of each. The shapes were
+distributions from simulated aggregates, even and lopsided ones, at the
+measured sizes and at 0.90 to 1.73 times the last channel. Each scan was read
+through the assumed response and was also made with four changed ones.
+
+| Part | Change of the response |
+| --- | --- |
+| `table` | Charge fractions of Tigges et al. (2015) for one and two charges and the large-particle formula beyond (section 3) |
+| `soot` | Shares of two and three charges as measured on soot (Mamakos 2016, Table 2), held outside 70 to 309 nm |
+| `width` | Exponential mixing of 1.5 s after the classifier (Collins et al. 2002) |
+| `loss` | Diffusion loss of the column, 7.1 m of equal pipe (Karlsson and Martinsson 2003) |
+
+The assumed response of the test had the charges of Lopez-Yglesias and Flagan
+(2013) from the public package MPSS-UQ (Niskanen et al. 2026) and one transit
+factor for every scan. From 100 to 2500 nm the fractions of `soft_xray_fuchs`
+lie within 3 percent of those for one and two charges and up to 6 percent below
+them for five. The test does not show that the limits hold with another charge
+model.
+
+| Class | Rule, with d the size | SD s | Mean b | 2.5th and 97.5th percentile | Mean changes m, table, soot, width, loss | Variations v |
+| --- | --- | --- | --- | --- | --- | --- |
+| `inside` | d up to 0.85 of the last channel | 1.86 | -0.49 | -5.01, 2.27 | 0.07, -1.74, -0.22, 0.23 | 0.93, 2.05, 0.86, 0.69 |
+| `near` | d up to the last channel | 3.88 | 0.13 | -7.65, 7.57 | 1.36, 1.18, -0.14, 0.11 | 1.83, 6.97, 1.03, 0.67 |
+| `few_counts` | d up to the last channel, a scan below 500 counts or an empty one | 9.66 | 2.61 | -9.90, 24.07 | 0.38, -5.22, -0.24, 0.64 | 1.72, 4.91, 0.94, 1.72 |
+| `above` | d up to the size with two charges at the end of the ramp, at least half of the fullest tenth of the counts in the last tenth | 6.78 | 1.07 | -11.09, 15.50 | 1.57, -3.17, -0.60, -0.07 | 1.65, 6.52, 1.23, 0.64 |
+
+Every value is 100 ln(read size / true size), which is near to percent for
+small errors. Limits follow from it by the exponential. The code holds the
+values in full precision.
+
+- Limits. d exp(-U/100) to d exp(U/100) with U = 2 sqrt(s^2 + w^2) + |b| and
+  w^2 the sum of (m^2 + v^2)/3 over the four parts (JCGM 100:2008, 4.3.7 and
+  F.2.4.5). s is at least the scatter of the repeats over the root of their
+  number. The mean b is not corrected.
+- `above` takes the percentiles widened by 2 w and by the size of every repeat.
+- `lower_limit` is a size beyond two charges at the end of the ramp, or a curve
+  that still rises there, with the same counts. Its limits are the last channel
+  and no upper one. Everything else is `unresolved`, with the ends of the scan
+  as its limits. A setpoint of either class keeps its size when each of its
+  scans has one.
+- Coverage. The parts of one half of the setpoints were tried on the other
+  half. The table gives the cases whose limits held.
+
+| Class | Assumed response | Changed ones together | `table` | `soot` | `width` | `loss` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `inside` | 475 of 483 | 619 of 641 | 157 of 158 | 150 of 167 | 156 of 158 | 156 of 158 |
+| `near` | 358 of 363 | 231 of 235 | 57 of 58 | 39 of 40 | 70 of 71 | 65 of 66 |
+| `above` | 861 of 871 | 596 of 615 | 160 of 165 | 135 of 140 | 148 of 152 | 153 of 158 |
+| `few_counts` | 78 of 92 | 188 of 224 | 45 of 55 | 52 of 59 | 46 of 55 | 45 of 55 |
+
+- `claim_95_1` is one where at least 95 percent held with the assumed response
+  and with each changed one by itself, which `near` and `above` meet.
+  `coverage_note` states it response by response. `inside` held for four of the
+  five responses. With the charge shares measured on soot it held in 89.8
+  percent, so the class has no claim of 95 percent. `few_counts` held for none
+  and its limits are estimates. A response without a test case supports no
+  claim. `lower_limit` and `unresolved` have no test.
+- Shared parts. One variable per part, of variance one, moves the ln d of every
+  setpoint by `size_part_..._rel`, which is m/(100 sqrt(3)) with its sign, and
+  `size_bias_rel` is b/100. `size_own_rel` is the SD of the setpoint alone,
+  sqrt(s^2 + sum(v^2)/3)/100, with s at least the repeat term. The limits of a
+  setpoint hold all of them.
+- 500 counts, 0.85 and one half are project defaults.
+- A single scan has no limits, since the test was made for setpoints. The
+  limits of a setpoint do not follow `averaging.interval_level`.
+
+Power laws. `inv_peak_fits.csv` holds one unweighted line of log10 density on
+log10 dm per sweep (`scope` is `sweep`) and one per condition over the sweeps of
+the run (`condition`). Every setpoint with a size takes part, whatever its class
+or flags. No fit leaves flagged setpoints out. `n_without_size` counts those
+without a size, and `without_size` names each with its class and limits. A
+setpoint with only a limit stands in the table with its count beside the fit and
+does not enter the line.
+
+| Columns | Interval at `averaging.interval_level` |
+| --- | --- |
+| `Dm_lo`, `Dm_hi`, `rho_ref_lo_kg_m3`, `rho_ref_hi_kg_m3` | Independent points, Student t on n - 2 |
+| The same with `sweep` | Sweeps as clusters, the sandwich covariance of Liang and Zeger (1986) with the factor G/(G-1) (n-1)/(n-2) and Student t on G - 1 (Cameron and Miller 2015), for two sweeps or more. With few sweeps it can be too narrow, so both are given |
+
+Both intervals hold the scatter of the points alone. The shared parts of the
+size, its bias and the parts of k(dm) are not in them. They belong in the
+uncertainty of an exponent, a density or a ratio of two conditions, and a caller
+carries them by one draw of each shared variable for all setpoints, as in the
+guide.
