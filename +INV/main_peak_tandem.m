@@ -45,6 +45,7 @@ if nargin < 2 || isempty(opts), opts = struct(); end
 opts = read_options(opts);
 config_path = procedure_path(config_path);
 cfg = UTILS.LOAD_MAIN_INV_CONFIG(config_path);
+labels = calibration_labels(cfg, 'main_peak_tandem', config_path);
 input = [];
 if isempty(opts.Sweeps)
     reader = struct('trend', false, 'excluded', 'keep', 'fallback', false);
@@ -80,16 +81,17 @@ for s = 1:numel(sweeps)
     else
         tables{s} = struct2table(listed, 'AsArray', true);
     end
-    fits{s} = fit_table(sweeps(s), points, larger_points, cfg);
+    tables{s} = labelled(tables{s}, labels, 'flags');
+    fits{s} = labelled(fit_table(sweeps(s), points, larger_points, cfg), labels, '');
     files{end+1} = [sweep_stem(sweeps(s)) '_peak.csv']; %#ok<AGROW>
     writetable(tables{s}, fullfile(folder, files{end}));
 end
 rows = vertcat(tables{:});
 fit_rows = vertcat(fits{:});
 writetable(fit_rows, fullfile(folder, 'inv_peak_fits.csv'));
-doubtful = doubtful_table(rows);
+doubtful = labelled(doubtful_table(rows), labels, '');
 writetable(doubtful, fullfile(folder, 'inv_peak_doubtful.csv'));
-record = run_record(cfg, input, rows, sweeps);
+record = run_record(cfg, input, rows, sweeps, labels);
 fid = fopen(fullfile(folder, 'inv_peak_run.json'), 'w');
 fwrite(fid, jsonencode(record, 'PrettyPrint', true), 'char');
 fclose(fid);
@@ -112,6 +114,20 @@ for key = fieldnames(defaults)'
     if ~isfield(opts, key{1}), opts.(key{1}) = defaults.(key{1}); end
 end
 if isempty(opts.RunKeys), opts.RunKeys = {}; else, opts.RunKeys = cellstr(opts.RunKeys); end
+end
+
+function t = labelled(t, labels, before)
+% Table with the curve of k(dm), its switch and the form of its uncertainty...
+    % ...in every row, before the named column or at the end
+n = height(t);
+values = {repmat({labels.curve}, n, 1), repmat(double(labels.enabled), n, 1), ...
+    repmat({labels.uncertainty_mode}, n, 1)};
+names = {'k_curve', 'k_enabled_1', 'k_uncertainty_mode'};
+if isempty(before)
+    t = addvars(t, values{:}, 'NewVariableNames', names);
+else
+    t = addvars(t, values{:}, 'Before', before, 'NewVariableNames', names);
+end
 end
 
 function path = procedure_path(path)
@@ -908,7 +924,7 @@ t = table(scan.sweep_key(keep), scan.day(keep), scan.setpoint_nm(keep), ...
     'scan_key', 'dm_nm', 'rho_kg_m3', 'reasons'});
 end
 
-function record = run_record(cfg, input, rows, sweeps)
+function record = run_record(cfg, input, rows, sweeps, labels)
 % Settings read, input digests, the number of scan rows per flag (setpoint...
     % ...rows for single_scan, which only a step carries), the charge laws...
     % ...and recorded particle polarities, and the source of an uncertainty...
@@ -936,6 +952,9 @@ populations = struct('scans_compared', nnz(isfinite(rows.two_gain_1(scan))), ...
     'two_supported', nnz(rows.populations_1(scan) == 2), ...
     'two_at_charge_position', nnz(isfinite(rows.charge_position_e(scan))));
 [~, ~, ~, ~, k_source] = INV.CALIB_K(100e-9, cfg);
+settings.k_curve = labels.curve;
+settings.k_enabled = labels.enabled;
+settings.k_uncertainty_mode = labels.uncertainty_mode;
 settings.k_uncertainty_source = k_source.uncertainty_source;
 settings.k_uncertainty_applied = false;
 notes = {['The AAC transfer function, scan mixing, impactor and size ' ...

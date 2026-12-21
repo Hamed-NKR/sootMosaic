@@ -358,6 +358,7 @@ switch index
         check(cfg.moments.withhold_structured_intervals);
         check(cfg.diagnostics.predictive_replicates >= 2000);
         check(isempty(cfg.cpc.unity_bound_max_deficit) && isempty(cfg.calibration.k_dm.uncertainty));
+        check(strcmp(cfg.calibration.k_dm.curve, 'santovac_dos'));
     case 25
         rows = read_rows(fullfile(opts.RegistryDirectory, 'instruments.keys.json'));
         known = cellfun(@(r) r.path, rows, 'UniformOutput', false);
@@ -391,6 +392,7 @@ switch index
         cfg = load_config(file, data, campaign, opts);
         check(strcmp(cfg.mode, 'tandem'));
         check(isempty(cfg.calibration.k_dm.uncertainty));
+        check(isempty(cfg.calibration.k_dm.curve));
         check(cfg.report.d_cap_nm == 1400);
     case 29
         cfg = load_config(example, data, campaign, opts);

@@ -237,6 +237,7 @@
   "calibration": {
     "k_dm": {
       "enabled": true,
+      "curve": "santovac_dos",
       "offset": 1.27,
       "coefficient": -3.598,
       "exponent": -0.8376,

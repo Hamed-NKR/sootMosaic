@@ -733,35 +733,81 @@ against the array length.
 
 ## 6. Calibration factor k(dm)
 
-The project default is k(dm) = 1.27 - 3.598 dm^-0.8376, with dm in nm. The
-size-dependent factor corrects systematic density bias and tends to 1.27 at
-large diameters. Kiasadegh et al. (2026, Eqs. 33-34) describe the
-density-ratio correction. PEG reference measurements appear in Sapkota et al.
-(2025, Aerosol Sci. Technol. 59, 1053-1064, Supplement S3, Figure S3). The
-configured range of 21.8 to 596 nm spans the smallest and largest PEG points.
-Results outside that range are flagged. Calibration uncertainty is specified
-for each campaign as a relative one-sigma value. It is systematic across the
-campaign and is doubled outside the configured range.
+k(dm) is the effective density that the AAC and the DMA give for a reference
+aerosol over its material density. Every measured effective density is divided
+by it once (Kiasadegh et al. 2026, Eqs. 33-34). `calibration.k_dm.curve` names
+the curve, and `calibration.k_dm.enabled` false applies no factor.
 
-`calibration.k_dm.source_id` identifies the campaign calibration record. The
-example does not include that record. `calibration.k_dm.uncertainty` is empty
-in the example and holds the relative calibration uncertainty of the campaign.
-`calibration.k_dm.data_file` names the reference points or their covariance
-when they are available.
+| Curve | k(dm), dm in nm | Range | Reference tests |
+| --- | --- | --- | --- |
+| `santovac_dos` | 0.97713 + 0.04548 ln(dm / 100) | 45 to 600, constant at 0.9408 below and 1.0586 above | Santovac and DOS droplets, four studies |
+| `peg_200` | 1.27 - 3.598 dm^-0.8376 | 21.8 to 596, continued by its formula outside | PEG-200 droplets, Sapkota et al. (2025, Aerosol Sci. Technol. 59, 1053-1064, Supplement S3, Figure S3) |
+
+The key has no default. The shipped example names `santovac_dos`. With the
+factor switched on, `INV.CALIB_K` stops on a configuration without a name and
+lists the two curves. The two tandem drivers ask more, the procedure file itself
+has to name the curve. A file that takes its settings through `extends` would
+otherwise change its curve with the file it extends, and the two curves differ
+by 22 percent in density at 100 nm. The result tables, the fit tables and the
+run records carry the curve (`k_curve`), the switch (`k_enabled_1`) and the form
+of the uncertainty (`k_uncertainty_mode`), so each can be read alone.
+
+No diameter is dropped with either curve. One outside the range keeps its value
+and is flagged.
+
+Choice of `santovac_dos`. The droplets of both oils are spheres of known
+density, and four studies have classified them with an AAC followed by a DMA.
+A factor from several studies carries the spread between laboratories and
+instruments, which a single test cannot show. The sizes and factors were
+taken from the tables and figures below, and one line k = a + b ln(dm / 100 nm)
+was fitted to each study by least squares, evaluated with the slip correction
+of Kim et al. (2005) and a mean free path of 68 nm.
+
+| Study | Aerosol, tests | Diameters (nm) | a | b |
+| --- | --- | --- | --- | --- |
+| Kiasadegh et al. (2026, doi:10.1080/02786826.2026.2659050), supplement Tables S6 and S10 | DOS and Santovac, 26 means of four | 46 to 488 | 0.99539 | 0.06779 |
+| Sapkota et al. (2026, doi:10.1016/j.jaerosci.2026.106768), supplement Figure S2 | Santovac, 15 | 34 to 499 | 0.91723 | 0.05444 |
+| Johnson et al. (2020, doi:10.1016/j.jaerosci.2020.105526), Figure 6 | DOS, 6 | 46 to 598 | 0.99973 | 0.06337 |
+| Tavakoli and Olfert (2014, doi:10.1016/j.jaerosci.2014.04.010), Figures 3b and 4 | DOS, 8 | 88 to 770 | 0.99618 | -0.00369 |
+
+The curve is the mean of the four lines. Each study counts once, whatever its
+number of tests, because the tests of one study share its instruments and
+flows. The line in ln(dm) is the simplest form that follows the rise with
+diameter in three of the four studies. The ends of 45 and 600 nm are a project
+choice with a stated criterion. One study alone has tests below 46 nm, one
+alone has tests above 598 nm and none reaches past 770 nm, so the slope is not
+continued past the diameters that more than one study covers. No measurement
+shows a bend there.
+
+Choice of `peg_200`. It serves an analysis based on the PEG-200 tests, which
+come from one study. The curve lies 1.25 to 1.30 times as high as the Santovac
+tests of Sapkota et al. (2026) between 50 and 490 nm. The range spans its
+smallest and largest points. The keys `offset`, `coefficient`, `exponent`,
+`range_nm`, `diameter_unit_nm`, `reference_material`,
+`reference_density_kg_m3`, `operating_condition`, `source_id` and `data_file`
+of `calibration.k_dm` describe this curve and are read for it alone.
+`source_id` identifies the calibration record, which the example does not
+include, and `data_file` names the reference points or their covariance when
+they are available.
+
+`calibration.k_dm.uncertainty` is empty in the example and holds the relative
+one-sigma calibration uncertainty of the campaign. It is systematic across the
+campaign and is doubled outside the range of the curve.
 
 Calibration transfer. k(dm) is applied unchanged. If a calibration diameter
 moves from d_o to d_n at a fixed aerodynamic setpoint, the consistent factor
 is k_n(d_n) = k_o(d_o) d_o^2 Cc(d_o) / (d_n^2 Cc(d_n)), with the diameter
-argument changed as well. The scan settings and the diameter convention of
-the calibration scans are not recorded, so the factor cannot be uniquely
-transformed without the calibration scan settings. Using it with the
+argument changed as well. The scan settings and the diameter conventions of
+the reference tests are not all reported, so the factor cannot be uniquely
+transformed. Using it with the
 diameters of this package is a conditional calibration-transfer assumption.
 The existing calibration uncertainty has not been demonstrated to cover this
 transfer, and no term is added for it. Every result carries it as an
 unresolved systematic limit, shared by all scans of one calibration. The
 driver saves it as `metadata.calibration_transfer` in the validation file and
-the private file and as `calibration_transfer` in the run record, with
-`calibration.k_dm.source_id` and without a number.
+the private file and as `calibration_transfer` in the run record, with the
+name of the curve, or `calibration.k_dm.source_id` for `peg_200`, and without a
+number.
 
 ## 7. Grid
 

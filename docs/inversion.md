@@ -229,6 +229,10 @@ to `INV.MOMENTS`.
 
 Pass mobility diameters and the resolved configuration to `INV.CALIB_K`.
 Divide each measured effective density by the returned factor once.
+`calibration.k_dm.curve` names the curve, `santovac_dos` or `peg_200`
+([section 6 of the defaults](../config/main_inv/DEFAULTS.md#6-calibration-factor-kdm)).
+It has no default, and the procedure file of a tandem run has to name it itself.
+A diameter outside the range of the curve keeps its value and is flagged.
 Pass a number distribution, its density relation, and the configuration to `INV.MASS`.
 
 ### Average groups and screen setpoints
