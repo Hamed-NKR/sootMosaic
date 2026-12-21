@@ -270,12 +270,12 @@ companion. It reads `dist_grp` and `test_condition`, then writes
 
 ```matlab
 source_file = fullfile('data', 'experimental_effective_density', ...
-    'Effective_Density_Compiled-17_Mar_2025-05_00_44.mat');
+    'Effective_Density_Compiled-09_Dec_2026.mat');
 output_file = fullfile('data', 'experimental_effective_density', ...
     'effective_density_validation_data.mat');
 UTILS.NORMALIZE_EFFECTIVE_DENSITY_DATA(source_file, output_file, ...
     'ExpectedSourceSHA256', ...
-    '3EEF1BC1981EE654BA5FE0198AF50EA977DAEFA5973D37AE27DD787A5844048C');
+    '1A70C65EB3299039662DD05FE579B62507FB20F5A17D53B8BD9AA56DC58F1274');
 ```
 
 Set validation `sources.ld2.file` to the final LD2 file and confirm the TEM
