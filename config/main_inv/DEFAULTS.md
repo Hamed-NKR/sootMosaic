@@ -2215,3 +2215,75 @@ status. A commit id and the peak memory per stage are not recorded yet.
 Sweeps. `tandem.sweep_gap_max_min` (30 min) flags a gap between consecutive
 steps longer than a pause for a setpoint change. `tandem.expected_run_count`
 stops a run whose input yields another number of sweeps.
+
+### Peak-only pass
+
+`INV.main_peak_tandem` gives one effective density per scan from the peak of
+the raw counts, the estimate of Kiasadegh et al. (2026, Sec. 3.3 and Eqs. 29
+to 31). The particles of a setpoint are one lognormal population in mobility
+diameter, seen through single and multiple charges together. At large
+setpoints the multiply charged particles outnumber the singly charged ones
+on the ramp, and a single free peak follows them. It adds no configuration
+key. Its two flag limits are listed under Flags.
+
+| Setting | Value and reason |
+| --- | --- |
+| Rows | Every ramp bin, in groups of `tandem.row_group_bins` at the volume-weighted mean of ln V. All charges of one population share the ramp, so no window is cut |
+| Response | Charge fractions, DMA transfer function, internal and listed sample-line losses and counting efficiency of the inversion kernel, with the settings of sections 3 and 4. The polarity is the recorded one. The charge law is `charging.model`, by default that of the recorded soft x-ray neutralizer |
+| Cells | ln dm from one transfer half-width beta (aerosol over sheath flow) below the smallest diameter of the ramp, over the ramp and on to the diameter at the lower of `grid.rho_bounds_kg_m3`, since particles beyond the ramp reach it with more charges. The step is beta/4, so that at least two cells sample the half-width of the triangular transfer function (ln Z changes by one to two times the step of ln dm), at most half of `peak_fit.first_width_min`, so that the narrowest population spans several cells. Fourteen soot sweeps were fitted again in a check with a triangular transfer function, with the range taken to twice its largest diameter and the step halved. The median of the 99 scans without a flag moved by at most 0.03 of its standard error, and only flagged scans, 29 of 491, moved by more than 0.25 of it, the level of `grid.statistic_tol_sd` |
+| Search | Median inside `grid.rho_bounds_kg_m3` and up to the diameter that appears with two charges at the end of the ramp. A larger median reaches the ramp with three or more charges only, which no longer separate size from charge. Width at least `peak_fit.first_width_min`. Start at the best of a lattice of medians one width apart and five widths that double from the smallest (0.04 to 0.65 in ln dm, GSD 1.04 to 1.9), starting values only. In the same check, searches from up to ten local minima of the lattice found no lower minimum than the best start, and none beyond three standard errors whose deviance lay within the 95 percent chi-square quantile on one degree of freedom, 3.84, times the dispersion |
+| Fit | Poisson likelihood with the number at its maximum, simplex search of the base language. Tolerances of 1e-10 in ln dm and 1e-14 in the likelihood, numerical only. A fit is refused when the Fisher information I of (ln N, mu, ln sigma), scaled to unit diagonal as S^-1/2 I S^-1/2 with S its diagonal, has a reciprocal condition number below the machine epsilon, the level at which a matrix is singular to working precision. The scaling takes out the units of the three parameters, and for a positive definite matrix it gives a 2-norm condition number within a factor of three of the best diagonal scaling (van der Sluis 1969, Theorem 4.1). `rcond` estimates the reciprocal 1-norm condition number, which for a 3 by 3 matrix lies within a factor of three of the 2-norm one. The inverse is taken of the scaled matrix |
+| Fit variance | Inverse Fisher information, scaled by max(1, D/(G - 3)) with D the Poisson deviance of G pools of rows (McCullagh and Nelder 1989, Sec. 12.3). Consecutive rows are pooled to at least five expected counts (Cochran 1954, Biometrics 10, 417 to 451), since rows that expect almost no counts add no deviance and would dilute D/(G - 3) |
+| Flat fit | A scan whose standard error of ln dm exceeds ln(d/d2) gets no value and the flag `flat_fit`. d2 is the diameter at which the same particles appear with two charges. A larger error leaves open which charge the counts carry |
+| Interval | Fit variance of the scan. The uncertainty of the charge fractions is not included. The level is `averaging.interval_level` |
+| Setpoint | The larger of the repeat term and the mean fit variance over the scan count, as in the steps of the 1D checks above. A step of one scan keeps the fit variance and the normal interval. |
+| Power law | `INV.POWER_FIT` with the effective variance (s - b)^2 var(log10 dm), iterated in b until it moves by less than 1e-10, for at most 100 steps (numerical settings). A fit that `INV.POWER_FIT` refuses, or that does not settle, gives `converged` 0 and no parameters. A set of fewer than two steps is not fitted and gives `converged` NaN. A step whose effective variance is zero keeps s^2 var(log10 dm), the other steps keep theirs. No uncertainty of k(dm) enters, see Left out |
+| Two populations | Two lognormals are fitted to the same rows through the same charges, from the best pair of the lattice. They are supported when the Bayesian information criterion D/c + K ln N falls, with D the Poisson deviance of the rows, K the three or six parameters, N the counts and c the pooled dispersion of the two-population fit, at least one. A likelihood ratio has no chi-square law here, since a share of zero lies on the edge of the parameters. The criterion (Schwarz 1978, Ann. Stat. 6, 461 to 464) is in use for the order of a mixture (Keribin 2000, Sankhya A 62, 49 to 66, whose proof does not cover the kernel or the dispersion), and dividing the deviance by the dispersion is the form for counts with more than Poisson scatter (Lebreton et al. 1992, Ecol. Monogr. 62, 67 to 118). It depends on the row width through c. A smooth error of the kernel also counts as evidence for a second population. A scan without a one-population value is not compared. The scan keeps its one-population values, and the columns `dm_a_nm` to `rho_b_kg_m3` give both populations, a the one of larger number |
+| Charge position | `charge_position_e` is the charge at which the larger particles of two populations appear within one width of theirs around the smaller ones. A wrong fraction of that charge looks like the smaller population there. `charge_error_ratio_1` is the size of such an error, the singly charged number of the smaller population over the number of the larger one with that charge. A ratio of 0.2 stands for an error of 20 percent of that fraction. It is taken at the two medians and approximate. Both are information only |
+| Both power laws | `population` in the table of power laws is `one`, from the one-population values, or `larger`, from the population of larger number where two are supported. The flags are those of the one-population fit in both |
+| Delay | The ramp rate of ln V turns a change of the delay into a change of ln dm through the slope of dm on the mobility, so that `dlnrho_per_s` follows from the slope of density on diameter, a central difference of step 1e-4 in ln dm as in the 1D checks |
+
+Flags. A flag is text in the `flags` column of a scan and passes to its step.
+No scan is dropped. The power laws are written on all steps and on the steps
+without a flag, so the effect of every flag shows in the numbers. The scans
+with any flag below are also written to a short list with their reasons. No
+further check on the agreement of repeats or the steadiness of the counts is
+made.
+
+| Flag | Criterion and reason |
+| --- | --- |
+| `weak_scan` | Fewer than 500 counts on the ramp. Counting alone gives ln dm an SD of about 0.43/sqrt(counts) in the same fourteen sweeps, 2 percent at 500 counts, where it passes the 1 percent scatter typical of repeats |
+| `large_peak` | Median above 900 nm. The ramp of the long DMA ends near 965 nm at 2.5 L/min and 10 kV, and the charge regressions at 1000 nm (section 3). Above 900 nm a large part of the singly charged particles leaves the ramp, and the diameter rests on the multiply charged ones |
+| `clipped` | Median outside the ramp, or median or width at a limit of the search |
+| `dispersion` | Pooled deviance above the chi-square quantile at the interval level on G - 3 degrees of freedom |
+| `below_counter_plateau` | Median below the join of the soot counting curve of the scan mode (30 nm for the 2 nm mode, section 4), where a unity efficiency is not supported |
+| `not_converged`, `flat_fit`, `k_out_of_range`, `no_record` | As above and in the guide |
+
+Reading. The reader runs with the trend off (no bracket record is read),
+with every logged scan kept, those excluded in the campaign table included
+with that note in `notes`, and without the export fallback. The delay of a scan is its recorded delay with
+the split-flow delay of section 5. The pass expects `dma_scan.tee_length_cm` with
+`dma_scan.split_length_cm` empty, so each scan takes its recorded tube
+length, a declared `observation.dead_time_unit`, and the counter bound and
+sample tubes of the 2D kernel. The AAC gas state is the DMA state of the
+same scan, as in the stand-ins above, and is written to the `notes` column.
+
+Left out. The AAC transfer function, the slope of the size distribution
+across the setpoint, the impactor and the scan mixing are not modeled. For a
+narrow population the first two shift the diameter by a term of the order of
+s^2 times a slope (Stolzenburg and McMurry 2008, Eqs. C.5 and C.7), and the
+2D inversion treats them. The impactor cuts far above the aerodynamic
+setpoints. The mixing adds about 0.01 or less in ln Z to the width (the mixing time
+of section 5 times the ramp rate) and its mean is in the delay. The instrument
+budget of the tandem (Tavakoli and Olfert 2014, Appendix A) is not in the
+interval, which holds the fit and repeat terms. The uncertainty of
+k(dm) is not carried either, so the intervals and power laws are narrower
+than with it, and the run record names a configured value as not applied.
+It is systematic per campaign (`INV.CALIB_K`), shared by every density of a
+campaign. Carried in full it would add its variance to each setpoint
+interval and a covariance between the setpoints. A single configured value
+is the same relative uncertainty at every diameter inside the calibrated
+range and would widen the SD of rho_ref of the power law after k(dm) and
+not that of Dm. Outside the range the value is doubled, and an uncertainty
+from a calibration data file changes with diameter, so either can also widen
+the SD of Dm.

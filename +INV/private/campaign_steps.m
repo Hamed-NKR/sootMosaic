@@ -1,4 +1,4 @@
-function [sweeps, info] = campaign_steps(config_path, cfg, model)
+function [sweeps, info] = campaign_steps(config_path, cfg, model, options)
 % "campaign_steps" reads a campaign table into resolved tandem sweeps.
 % ----------------------------------------------------------------------- %
 %
@@ -10,7 +10,16 @@ function [sweeps, info] = campaign_steps(config_path, cfg, model)
 %         ...inputs.campaign_ledger and inputs.campaign_schema,...
 %         ...inputs.databases and inputs.exports_dir
 %     model: Variance model with gamma2_cm6_inv (cm^-6), tau_within2_ratio2...
-%         ...and tau_between2_ratio2 (-), which enter the SD of the sweep trend
+%         ...and tau_between2_ratio2 (-), which enter the SD of the sweep trend,...
+%         ...or empty when options.trend is false
+%     options: Optional structure, absent or empty for the full reading....
+%         ...With trend false the bracket records and the sweep trend are...
+%         ...skipped and the trend stays NaN (default true). With excluded...
+%         ...set to keep a scan excluded in the campaign table takes its route...
+%         ...and keeps that reason, and with exclude such a scan leaves the...
+%         ...analysis set (default). With fallback false a scan without a...
+%         ...complete record is listed with its reason and no export is read...
+%         ...(default true)
 % Outputs:
 %     sweeps: Structure array in the sweep contract of main_inv_tandem,...
 %         ...with key, condition_id, campaign_id, day, use, trend_per_s,...
@@ -52,6 +61,8 @@ function [sweeps, info] = campaign_steps(config_path, cfg, model)
 %     ...log(1+t) of the scan multiplier. Rules and stand-ins are described...
 %     ...in config/main_inv/DEFAULTS.md, section 18.
 
+if nargin < 4, options = []; end
+options = step_options(options);
 files = input_files(cfg);
 manifest = read_manifest(files);
 every = read_table(files.table.path);
@@ -67,7 +78,7 @@ check_identities(rows, every);
 n = numel(rows);
 plan = struct('disposition', cell(n, 1), 'route', '', 'reason', '');
 for k = 1:n
-    plan(k) = row_plan(rows(k), cfg);
+    plan(k) = row_plan(rows(k), cfg, options);
 end
 keys = unique({rows.tandem_run_key}, 'stable');
 named = cell(size(keys));
@@ -76,9 +87,19 @@ for s = 1:numel(keys)
         keys{s}), 1)), brackets);
 end
 % Records of every database named by the table
-[records, databases] = read_databases(rows, brackets, plan, cfg);
+% Bracket records are read only for the sweep trend
+if options.trend
+    read_brackets = brackets;
+else
+    read_brackets = brackets([]);
+end
+[records, databases] = read_databases(rows, read_brackets, plan, cfg);
 check_chronology(rows, plan, records);
-totals = bracket_totals(brackets, records, config_path, cfg, model);
+if options.trend
+    totals = bracket_totals(brackets, records, config_path, cfg, model);
+else
+    totals = unread_totals(brackets);
+end
 exports = struct('name', {}, 'sha256', {});
 sweeps = [];
 summary = [];
@@ -108,8 +129,10 @@ for s = 1:numel(keys)
     if any(timed)
         first = min(stamps(timed));
         scans = scan_times(scans, stamps, first);
-        [trend, trend_sd, sides, loads] = sweep_trend(keys{s}, named{s}, ...
-            totals, first, max(stamps(timed)), model);
+        if options.trend
+            [trend, trend_sd, sides, loads] = sweep_trend(keys{s}, named{s}, ...
+                totals, first, max(stamps(timed)), model);
+        end
     end
     head = rows(ids(1));
     sweep = struct('key', keys{s}, 'condition_id', head.condition_id, ...
@@ -311,12 +334,16 @@ for s = 1:numel(sweeps)
 end
 end
 
-function p = row_plan(row, cfg)
+function p = row_plan(row, cfg, options)
 % Disposition and route of one table row. Every sweep scan needs a sweep...
-    % ...and a known disposition. Route A takes a linked complete record,...
-    % ...route B the MCC-off export of a scan without one, and a scan with...
-    % ...neither leaves the analysis set with its reason. Other columns of...
-    % ...the table select no scan
+    % ...and a known disposition. A scan excluded in the campaign table...
+    % ...leaves the analysis set, unless options.excluded is keep and the...
+    % ...scan has a link result. It then takes its route and keeps its...
+    % ...reason. Route A takes a linked complete record, route B the MCC-off...
+    % ...export of a scan without one, and a scan with neither leaves the...
+    % ...analysis set with its reason. Without options.fallback route B is...
+    % ...not taken and no export is needed. Other columns of the table...
+    % ...select no scan
 analysis = {'member', 'member_workbook_only', 'revisit'};
 known = ismember(row.disposition, [analysis, {'excluded'}]);
 p = struct('disposition', row.disposition, 'route', '', 'reason', '');
@@ -324,9 +351,13 @@ if ~known || isempty(row.tandem_run_key)
     fail('Disposition', ['The sweep scan ' row.scan_key ...
         ' has no sweep or no known disposition.']);
 end
+prefix = '';
 if strcmp(row.disposition, 'excluded')
     p.reason = 'excluded in the campaign table';
-    return
+    kept = strcmp(options.excluded, 'keep') && ...
+        any(strcmp(row.link_result, {'linked', 'no_record'}));
+    if ~kept, return; end
+    prefix = [p.reason ', '];
 end
 complete = strcmp(row.link_result, 'linked') && ~isempty(row.db_record_id) && ...
     flag(row.route_a_eligible, 'route_a_eligible') && ...
@@ -336,16 +367,20 @@ if ~any(strcmp(row.link_result, {'linked', 'no_record'}))
 end
 if complete
     p.route = 'A';
-elseif ~isempty(row.export_file) && ~flag(row.export_mcc_on, 'export_mcc_on')
+elseif options.fallback && ~isempty(row.export_file) && ...
+        ~flag(row.export_mcc_on, 'export_mcc_on')
     if ~isfield(cfg.inputs, 'exports_dir') || isempty(cfg.inputs.exports_dir)
         fail('CampaignInput', ['Set inputs.exports_dir, the scan ' ...
             row.scan_key ' has no complete record and needs its export.']);
     end
     p.route = 'B';
-    p.reason = 'F3: no complete raw record, MCC-off export as fallback';
+    p.reason = [prefix 'F3: no complete raw record, MCC-off export as fallback'];
+elseif ~options.fallback && ~isempty(row.export_file)
+    p.disposition = 'excluded';
+    p.reason = [prefix 'no complete raw record, export not read'];
 else
     p.disposition = 'excluded';
-    p.reason = 'X6: no complete raw record and no MCC-off export';
+    p.reason = [prefix 'X6: no complete raw record and no MCC-off export'];
 end
 end
 
@@ -471,6 +506,8 @@ scan = struct('scan_key', row.scan_key, 'step_key', row.block_key, ...
 stamp = NaT('TimeZone', 'UTC');
 used = struct('name', {}, 'sha256', {});
 geometry = [];
+% Setpoint of the table also for a scan without a route, NaN when blank
+scan.setpoint_nm = str2double(row.aac_setpoint_nm);
 if isempty(p.route), return; end
 scan.setpoint_nm = number(row.aac_setpoint_nm, 'aac_setpoint_nm');
 if strcmp(p.route, 'A')
@@ -1054,6 +1091,35 @@ end
 
 % ---------------------------------------------------------------------- %
 % Helpers
+
+function options = step_options(options)
+% Reading options with their defaults, which give the full reading
+defaults = struct('trend', true, 'excluded', 'exclude', 'fallback', true);
+if isempty(options), options = struct(); end
+if ~isstruct(options) || ~isscalar(options) || ...
+        any(~ismember(fieldnames(options), fieldnames(defaults)))
+    fail('Options', 'Use a scalar options structure with trend, excluded and fallback.');
+end
+for key = fieldnames(defaults)'
+    if ~isfield(options, key{1}), options.(key{1}) = defaults.(key{1}); end
+end
+if ~islogical(options.trend) || ~isscalar(options.trend) || ...
+        ~islogical(options.fallback) || ~isscalar(options.fallback) || ...
+        ~(ischar(options.excluded) && ...
+        any(strcmp(options.excluded, {'exclude', 'keep'})))
+    fail('Options', ['trend and fallback must be logical, excluded must ' ...
+        'be exclude or keep.']);
+end
+end
+
+function totals = unread_totals(brackets)
+% Entries of the bracket rows when their records are not read, no state,...
+    % ...no flag and no reason
+none = struct('table_ratio', NaN, 'software', NaN, 'total', NaN);
+[state, reasons] = saved_state([], none);
+totals = repmat(struct('state', state, 'flags', {{}}, 'reasons', reasons, ...
+    'geometry', []), numel(brackets), 1);
+end
 
 function value = number(text, label)
 % Finite number of one table field

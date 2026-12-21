@@ -414,6 +414,107 @@ a 2D kernel and carries its export, and a scan with an export and a
 diagnostic with one-population fits and Poisson counts, its validation is
 pending, and a pass never permits fallback numbers.
 
+### Peak-only pass
+
+`INV.main_peak_tandem(config_path, opts)` gives one effective density per
+scan from the peak of the raw counts, the estimate of Kiasadegh et al.
+(2026, Sec. 3.3). It is a reference for the 2D result. Each scan is one
+lognormal population seen through single and multiple charges together, with
+the charge fractions, transfer function, losses and counting efficiency of
+the 2D kernel.
+
+```matlab
+result = INV.main_peak_tandem('config/main_inv/main_inv_config.local.json', ...
+    struct('OutputDir', 'results/inv_peak'));
+```
+
+| Option | Meaning |
+| --- | --- |
+| `RunKeys` | Sweep keys to process, all by default |
+| `OutputDir` | Output folder, `outputs.root` by default |
+| `Sweeps` | Resolved sweeps in the contract of `INV.main_inv_tandem`, in place of the campaign table. A supplied scan with neither a route A record nor a missing-record reason in its `exclusion` gets no row |
+
+- Steps. The reader takes the campaign table without the bracket records, so
+  no sweep trend is built, and lists a scan without a complete record with
+  its reason instead of reading an export. Every logged scan of a sweep is
+  an input and is judged on its raw counts. A scan excluded in the campaign
+  table enters as well and carries that note in the `notes` column. Bins on
+  the voltage ramp are grouped by `tandem.row_group_bins`, at their
+  volume-weighted mean of ln V.
+- Peak. One lognormal population in mobility diameter is fitted to all rows
+  by the Poisson likelihood, through every charge of the recorded polarity.
+  Its median, searched inside `grid.rho_bounds_kg_m3`, is the mobility
+  diameter of the scan. A fit is refused when its information matrix, scaled
+  to unit diagonal, is singular to working precision, and a refused fit or a
+  scan without ramp bins or counts gives `not_converged`. A median less
+  certain than its distance to the doubly charged position gets no value and
+  the flag `flat_fit`. A second estimate by least squares of unweighted
+  residuals is written beside it and never used.
+- Charges. The charge law is `charging.model`. The uncertainty of the charge
+  fractions is not included.
+- Two populations. A second fit with two populations is compared with the
+  first by the Bayesian information criterion. Where it supports two
+  (`populations_1` is 2) the row gains diameter, width, number share and
+  density of both, a the one of larger number, and the charge position at
+  which the smaller one could be a wrong charge fraction of the larger
+  (section 18 of the defaults). The one-population values stay.
+- Density. `INV.RHO_EFF` gives the density at the fitted diameter and the
+  recorded aerodynamic setpoint, mass follows from it, and `INV.CALIB_K`
+  gives the density after k(dm). Both are written. The AAC gas state is the
+  DMA state of the same scan, listed in the `notes` column.
+- Interval. The variance of ln dm of a scan is that of the Poisson fit,
+  scaled by the dispersion when it exceeds one. A setpoint takes the larger
+  of its repeat term and its mean fit variance over the scan count, with the
+  Student t factor of `INV.GROUP_AVG`. `INV.POWER_FIT` fits the setpoints
+  with the effective variance of section 18 of the defaults. The
+  uncertainty of k(dm) is not carried, as explained below.
+- Files. Each sweep writes `<day>_<sweep name>_peak.csv` with one row per
+  scan and one per setpoint (`row` is `scan` or `setpoint`). The run writes `inv_peak_fits.csv` with one
+  power law per density, population (`one`, or `larger` for the population of
+  larger number) and flag set, `inv_peak_doubtful.csv` with the scans
+  that carry a quality flag and the flags as reasons, and
+  `inv_peak_run.json` with the settings read, the input digests and the
+  number of rows per flag. A
+  power law has `converged` 0 and empty parameters when `INV.POWER_FIT`
+  refuses the points or the slope iteration does not settle within 100
+  steps, and `converged` empty when fewer than two setpoints leave no fit to
+  try.
+
+Every scan keeps its row, and a flag is text in the `flags` column that
+passes to its setpoint row. A scan with a flag stays in the setpoint means
+and is listed in the doubtful file for a second look.
+
+| Flag | Meaning |
+| --- | --- |
+| `weak_scan` | Fewer than 500 counts on the ramp |
+| `large_peak` | The diameter lies above 900 nm, where the result rests on the charge law |
+| `clipped` | The diameter lies off the ramp, or the diameter or width sits at a limit of the search |
+| `dispersion` | The Poisson deviance exceeds the chi-square quantile at `averaging.interval_level` |
+| `not_converged` | The search did not converge, a fit was refused or the scan has no ramp bins or counts, the values stay empty |
+| `flat_fit` | The counts do not locate a peak, the values stay empty |
+| `below_counter_plateau` | The diameter lies below the join of the soot counting curve |
+| `k_out_of_range` | The diameter lies outside the range of k(dm) |
+| `no_record` | The scan has no complete raw record |
+| `single_scan` | The step holds one scan, its interval has no repeat term |
+
+The pass ignores the AAC transfer function, the slope of the size
+distribution across the setpoint, the impactor and the scan mixing beyond
+the logged delay. `dlnrho_per_s` converts any delay question into a change
+of density by one multiplication.
+
+The pass does not carry the uncertainty of k(dm). The intervals and power
+laws hold the fit and repeat terms only, so they are narrower than intervals
+that include it, and the run record names a configured uncertainty as not
+applied. `INV.CALIB_K` gives this uncertainty as systematic per campaign,
+shared by every density of a campaign. Carried in full it would add its
+variance to each setpoint interval and a covariance between the setpoints.
+A single configured value is the same relative uncertainty at every diameter
+inside the calibrated range, so in the power law of the densities after
+k(dm) it would widen the SD of rho_ref and leave that of Dm unchanged.
+Outside that range `INV.CALIB_K` doubles the value, and an uncertainty from
+a calibration data file changes with diameter, so either can also widen the
+SD of Dm.
+
 ## Validate the procedure
 
 `QA.TEST_INV_COVERAGE` scores the procedure on synthetic scans. Each draw simulates
@@ -565,6 +666,7 @@ Each file is under `+INV/`. Function help gives the arguments and units.
 | `TRANSFORM_2D.m` | Overlap operator between two 2D grids |
 | `COMBINE_RUNS.m` | Pooled sweep parameters with shared factors and between-sweep covariance |
 | `main_inv_tandem.m` | Tandem re-processing driver |
+| `main_peak_tandem.m` | Peak-only pass, one density per scan from one population through all charges |
 | `OP_RANGE.m` | DMA, AAC and tandem operating ranges at given flows |
 
 Measurement methods are cited in the [README references](../README.md#references),
