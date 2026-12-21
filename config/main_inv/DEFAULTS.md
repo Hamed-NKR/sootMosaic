@@ -790,9 +790,95 @@ of `calibration.k_dm` describe this curve and are read for it alone.
 include, and `data_file` names the reference points or their covariance when
 they are available.
 
-`calibration.k_dm.uncertainty` is empty in the example and holds the relative
-one-sigma calibration uncertainty of the campaign. It is systematic across the
-campaign and is doubled outside the range of the curve.
+`calibration.k_dm.uncertainty` is empty in the example. A number in it is the
+relative one-sigma calibration uncertainty of the campaign, one variable shared
+by every density, doubled outside the range of the curve. `INV.main_inv_tandem`
+carries this form alone and stops without a number. With the key empty
+`santovac_dos` has the uncertainty below, and `peg_200` takes one from its
+`data_file` or has none.
+
+Uncertainty of `santovac_dos`. The true factor is k (1 + e), with
+
+e = c1 z1 + c2 z2 + ca ua + cm um + ce ue.
+
+One set of the five variables holds for every density that the factor divides,
+at all diameters and in all conditions. The coefficients change with diameter
+and with the resolutions of the two classifiers, sheath over aerosol flow. Here
+x = ln(dm / 100 nm) with dm held to 45 and 600 nm.
+
+| Part | Coefficient | Variable |
+| --- | --- | --- |
+| Level of the studies | c1 = (0.04470 - 0.00617 x) / k | z1, standard normal |
+| Slope of the studies | c2 = 0.03665 x / k | z2, standard normal |
+| Resolution of the AAC | ca = fa / f0 - 1 | ua, uniform on [-1, 1] |
+| Resolution of the DMA | cm = fm / f0 - 1 | um, uniform on [-1, 1] |
+| Ends | ce = (0.97713 + 0.04548 ln(dm / 100 nm)) / k - 1 | ue, uniform on [-1, 1] |
+
+- Studies. The covariance of the four levels and slopes of the table above,
+  times 1 + 1/4, is the variance of a further instrument about their mean. c1
+  and c2 are its triangular factor. For a 95 percent interval z1 and z2 follow
+  Student's t with 3 degrees of freedom, four studies less one, both divided by
+  one common root of chi-square over 3.
+- Resolution. The tests of Kiasadegh et al. (2026) used resolutions of 7, 18
+  and 45, the same for both classifiers, so they do not say which classifier
+  causes the change of k with resolution. Six forms were compared, three shapes
+  fitted to the 26 means by least squares, each read at the resolution of
+  either classifier. With y = ln(dm / 100 nm) held to 45.625 and 487.525 nm and
+  r = ln(R / 18) held to R of 7 and 45, the two kept are
+  fa = 0.99404 + 0.07287 y - 0.01605 y^2 - 0.03192 ra - 0.02438 y ra and
+  fm = 0.98354 + 0.07367 y - 0.04007 rm, and f0 = 0.99539 + 0.06779 y is the
+  line of the same means in diameter alone. The two were kept for sweeps whose
+  AAC resolution rises and whose DMA resolution falls with diameter. They are no
+  envelope of the six forms. The uncovered share is the departure of the
+  farthest form from f0 less that of the farther of the two. On 96 tandem
+  setpoints of soot, with AAC resolutions from 7 to 50 and DMA resolutions from
+  8 to 50, it is above zero at 15 and at most 0.74 percent of k, and at most 1.1
+  percent for a single scan. It is no part of the SD. At resolutions that were
+  not checked it can be much larger, up to 5.3 percent of k at 600 nm with a DMA
+  resolution of 45, so a sweep run in another way needs this choice checked.
+- Ends. The part is zero from 45 to 600 nm and is the departure of the continued
+  line from the constant one beyond.
+- Uniform variables. For the last three parts only the limits of the effect are
+  known, which is the case for an even distribution between them (JCGM
+  100:2008, 4.3.7). Its variance is one third.
+
+The relative SD is sqrt(c1^2 + c2^2 + (ca^2 + cm^2 + ce^2) / 3). In percent, for
+equal resolutions of both classifiers,
+
+| Resolution | 45 nm | 100 nm | 200 nm | 400 nm | 600 nm | 1600 nm |
+| --- | --- | --- | --- | --- | --- | --- |
+| 7 | 6.3 | 5.1 | 5.5 | 6.6 | 7.4 | 7.8 |
+| 18 | 6.3 | 4.6 | 4.8 | 6.1 | 7.2 | 7.6 |
+| 45 | 7.1 | 5.7 | 6.0 | 7.8 | 8.9 | 9.2 |
+
+A number in `calibration.k_dm.uncertainty` takes the place of the five parts.
+Both tandem drivers then give a warning, the part columns stay empty, and every
+product says `single_value` in place of `five_parts`.
+
+`INV.CALIB_K` returns the SD and the five coefficients when the resolutions are
+passed as its third argument, and `INV.main_peak_tandem` writes them in every
+row. The coefficients of a scan are exact. Those of a setpoint with several
+scans, and its SD, are an approximation, and the `notes` column says so. The
+density of a setpoint is the geometric mean of its scans. Each variable perturbs
+every scan at its own diameter and resolutions, the perturbed densities are
+averaged in the same way, and the coefficient is half the difference between the
+variable at +1 and at -1. Several variables at once add terms of second order
+that one set of coefficients does not hold. They reached 0.02 percent of the
+density on 260 tandem scans of soot with the source variables at 2. A reported
+quantity is sampled through the scan rows, with the worked example of
+[the guide](../../docs/inversion.md#uncertainty-of-kdm-in-a-derived-quantity).
+A single configured value is averaged over the scans. That is an approximation
+of first order as well where the value is doubled for a part of them, and
+`notes` says so. A resolution that is not
+recorded leaves its part and the SD empty, and the row stays with the flag
+`k_resolution_missing`.
+
+For a quantity of several densities, such as a ratio or the exponent of a
+power law, draw the five variables once per sample, divide the density of every
+scan by its own 1 + e, average the scans of each setpoint and recompute the
+quantity. The SDs alone do not give it, since the parts
+tilt the densities against diameter. In the tail of Student's t, 1 + e can reach
+zero, so a sampler sets a lower limit and counts how often it acts.
 
 Calibration transfer. k(dm) is applied unchanged. If a calibration diameter
 moves from d_o to d_n at a fixed aerodynamic setpoint, the consistent factor
@@ -2493,8 +2579,12 @@ setpoints. The mixing adds about 0.01 or less in ln Z to the width (the mixing t
 of section 5 times the ramp rate) and its mean is in the delay. The instrument
 budget of the tandem (Tavakoli and Olfert 2014, Appendix A) is not in the
 interval, which holds the fit and repeat terms. The uncertainty of
-k(dm) is not carried either, so the intervals and power laws are narrower
+k(dm) is not in them either, so the intervals and power laws are narrower
 than with it, and the run record names a configured value as not applied.
+With the curve `santovac_dos` and no configured value, `k_sd_rel` and the
+`k_part` columns hold it for each scan and setpoint,
+for the sampling of section 6. The resolutions are the sheath over the
+aerosol flow that the configuration of the scan holds.
 It is systematic per campaign (`INV.CALIB_K`), shared by every density of a
 campaign. Carried in full it would add its variance to each setpoint
 interval and a covariance between the setpoints. A single configured value

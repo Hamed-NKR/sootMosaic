@@ -45,7 +45,7 @@ if nargin < 2 || isempty(opts), opts = struct(); end
 opts = read_options(opts);
 config_path = procedure_path(config_path);
 cfg = UTILS.LOAD_MAIN_INV_CONFIG(config_path);
-labels = calibration_labels(cfg, 'main_peak_tandem', config_path);
+labels = calibration_labels(cfg, 'main_peak_tandem', config_path, [18, 18]);
 input = [];
 if isempty(opts.Sweeps)
     reader = struct('trend', false, 'excluded', 'keep', 'fallback', false);
@@ -177,7 +177,7 @@ for j = 1:numel(sweep.scans)
     if ~isempty(p.larger), p = p.larger; end
     larger = [larger, p]; %#ok<AGROW>
     p = peaks(end);
-    rows = [rows; scan_row(sweep, scan, p, z)]; %#ok<AGROW>
+    rows = [rows; scan_row(sweep, scan, p, z, cfg)]; %#ok<AGROW>
 end
 end
 
@@ -283,7 +283,8 @@ p.number_cm3 = fit.number;
 p.dispersion = fit.dispersion;
 p.var_lndm = var_fit;
 p.rho_raw = INV.RHO_EFF(da, dm, s.aac_temperature_deg_c, s.aac_pressure_kpa, c);
-% The uncertainty of k(dm) is not carried, the run record states it
+% The uncertainty of k(dm) stands in columns of its own (scan_factor) and...
+    % ...does not enter the intervals, the run record states it
 [p.k, ~, in_range] = INV.CALIB_K(dm, cfg);
 p.rho = p.rho_raw/p.k;
 p.mass_fg = 1e18*pi/6*p.rho_raw*dm^3;
@@ -646,7 +647,57 @@ p = struct('ok', false, 'dm_nm', NaN, 'dm_ls_nm', NaN, 'gsd', NaN, ...
     population_columns()', 1), 'flags', {{}});
 end
 
-function row = scan_row(sweep, scan, p, z)
+function names = part_columns()
+% Columns of the uncertainty of k(dm), its relative SD and the coefficients...
+    % ...of its five parts in the order of INV.CALIB_K
+names = {'k_sd_rel', 'k_part_level_1', 'k_part_slope_1', 'k_part_aac_1', ...
+    'k_part_dma_1', 'k_part_ends_1'};
+end
+
+function [row, flag] = scan_factor(row, cfg)
+% Uncertainty of k(dm) at the diameter and the two resolutions of a scan,...
+    % ...empty without a diameter. A resolution that is not recorded or not...
+    % ...positive and finite leaves its part and the SD empty, with the flag...
+    % ...k_resolution_missing when the curve needs it
+flag = {};
+resolution = [row.aac_resolution_1, row.dma_resolution_1];
+resolution(~(resolution > 0 & isfinite(resolution))) = NaN;
+if ~isfinite(row.dm_nm), return; end
+[~, u_rel, ~, ~, source, parts] = INV.CALIB_K(1e-9*row.dm_nm, cfg, resolution);
+names = part_columns();
+values = [u_rel, parts];
+for k = 1:numel(names), row.(names{k}) = values(k); end
+if strcmp(source.uncertainty_source, 'curve_parts') && any(isnan(resolution))
+    flag = {'k_resolution_missing'};
+end
+end
+
+function row = step_factor(row, scans, cfg)
+% Approximate uncertainty of k(dm) of a step from its scans. Every variable...
+    % ...perturbs the factor of each scan at its own diameter and...
+    % ...resolutions, and the perturbed densities are averaged as the density...
+    % ...of the step is, by the mean of their logarithms. The coefficient is...
+    % ...half the difference between the variable at +1 and at -1, for one...
+    % ...scan its own coefficient. Several variables at once leave terms of...
+    % ...second order, which a sampler over the scan rows keeps. A single...
+    % ...configured value can reach one or more, where 1 - c has no...
+    % ...logarithm, so it takes the mean over the scans, the same response to...
+    % ...first order
+names = part_columns();
+table_of = @(list) cell2mat(arrayfun(@(s) cellfun(@(n) s.(n), list), ...
+    scans(:), 'UniformOutput', false));
+response = @(c) (exp(mean(log(1+c), 1))-exp(mean(log(1-c), 1)))/2;
+[~, ~, ~, ~, source] = INV.CALIB_K(100e-9, cfg, [18, 18]);
+if strcmp(source.uncertainty_source, 'curve_parts')
+    parts = response(table_of(names(2:end)));
+    row.k_sd_rel = sqrt(parts.^2*source.part_variances(:));
+    for k = 1:numel(parts), row.(names{k+1}) = parts(k); end
+else
+    row.k_sd_rel = mean(table_of(names(1)));
+end
+end
+
+function row = scan_row(sweep, scan, p, z, cfg)
 % Table row of one scan, with its interval from the fit alone, z the normal...
     % ...quantile of the interval level
 row = blank_row(sweep, scan);
@@ -676,11 +727,20 @@ if p.ok
     row.tube_length_cm = p.tube_length_cm;
 end
 c = scan.config;
+missing = {};
 if ~isempty(c)
     row.dma_sheath_lpm = get_field(c.scan, 'dma_sheath_flow_lpm', NaN);
     row.aac_sheath_lpm = get_field(c.scan, 'aac_sheath_flow_lpm', NaN);
+    % Resolutions, the sheath over the aerosol flow of each classifier
+    row.dma_resolution_1 = row.dma_sheath_lpm/ ...
+        get_field(c.scan, 'dma_aerosol_flow_lpm', NaN);
+    row.aac_resolution_1 = row.aac_sheath_lpm/ ...
+        get_field(c.scan, 'aac_sample_flow_lpm', NaN);
+    [row, missing] = scan_factor(row, cfg);
 end
-row.flags = strjoin(p.flags, ' ');
+% The missing resolution concerns the uncertainty of k(dm) alone, so it stays...
+    % ...out of the flags that choose the points of the power laws
+row.flags = strjoin([p.flags, missing], ' ');
 given = reshape(cellstr(get_field(scan, 'flags', {})), 1, []);
 stand_in = startsWith(given, {'aac_temperature_deg_c from', ...
     'aac_pressure_kpa from', 'dma_excess_flow_lpm from'});
@@ -703,7 +763,8 @@ for name = [{'n_scans', 'dm_nm', 'dm_lo_nm', 'dm_hi_nm', ...
         'rho_lo_kg_m3', 'rho_hi_kg_m3', 'rho_sd_fit_rel', ...
         'rho_sd_repeat_rel', 'dlnrho_per_s', ...
         'delay_s', 'tube_length_cm', 'dma_sheath_lpm', 'aac_sheath_lpm', ...
-        'time_s'}, population_columns()]
+        'time_s', 'dma_resolution_1', 'aac_resolution_1'}, part_columns(), ...
+        population_columns()]
     row.(name{1}) = NaN;
 end
 row.flags = '';
@@ -760,7 +821,9 @@ for name = [{'dm_nm', 'dm_lo_nm', 'dm_hi_nm', 'dm_unweighted_nm', 'gsd_1', ...
         'number_cm3', 'counts_on_ramp', 'dispersion_1', 'mass_fg', ...
         'rho_raw_kg_m3', 'k_1', 'rho_kg_m3', 'rho_lo_kg_m3', 'rho_hi_kg_m3', ...
         'rho_sd_fit_rel', 'rho_sd_repeat_rel', 'dlnrho_per_s', 'delay_s', ...
-        'tube_length_cm', 'dma_sheath_lpm', 'aac_sheath_lpm', 'time_s'}, population_columns()]
+        'tube_length_cm', 'dma_sheath_lpm', 'aac_sheath_lpm', 'time_s', ...
+        'dma_resolution_1', 'aac_resolution_1'}, part_columns(), ...
+        population_columns()]
     row.(name{1}) = NaN;
 end
 if ~any(used)
@@ -806,10 +869,24 @@ row.delay_s = mean([ok.delay_s]);
 row.tube_length_cm = mean([ok.tube_length_cm]);
 row.dma_sheath_lpm = mean([scan_rows(used).dma_sheath_lpm]);
 row.aac_sheath_lpm = mean([scan_rows(used).aac_sheath_lpm]);
+row.dma_resolution_1 = mean([scan_rows(used).dma_resolution_1]);
+row.aac_resolution_1 = mean([scan_rows(used).aac_resolution_1]);
+row = step_factor(row, scan_rows(used), cfg);
 row.time_s = mean([scan_rows(used).time_s]);
-row.flags = strjoin(flags, ' ');
-row.notes = strjoin(unique(cellfun(@(t) t, {scan_rows(used).notes}, ...
-    'UniformOutput', false)), ' | ');
+missing = {};
+if any(contains({scan_rows(used).flags}, 'k_resolution_missing'))
+    missing = {'k_resolution_missing'};
+end
+row.flags = strjoin([flags, missing], ' ');
+notes = unique(cellfun(@(t) t, {scan_rows(used).notes}, 'UniformOutput', false));
+notes = notes(~cellfun(@isempty, notes));
+if n > 1 && isfinite(row.k_part_level_1)
+    notes{end+1} = 'k_sd_rel and k_part approximate, from the mean over the scans';
+elseif numel(unique([scan_rows(used).k_sd_rel])) > 1 && isfinite(row.k_sd_rel)
+    % One value, doubled for a part of the scans
+    notes{end+1} = 'k_sd_rel approximate, from the mean over the scans';
+end
+row.notes = strjoin(notes, ' | ');
 point = struct('row', row, 'slope_raw', mean([ok.slope_raw]), ...
     'slope_k', mean([ok.slope_k]), 'u_lndm', u(1), 'flags', {flags});
 end
@@ -927,9 +1004,9 @@ end
 function record = run_record(cfg, input, rows, sweeps, labels)
 % Settings read, input digests, the number of scan rows per flag (setpoint...
     % ...rows for single_scan, which only a step carries), the charge laws...
-    % ...and recorded particle polarities, and the source of an uncertainty...
-    % ...of k(dm), which the pass does not apply
-names = [quality_flags(), {'single_scan'}];
+    % ...and recorded particle polarities, the curve of k(dm) and the...
+    % ...source of its uncertainty, which the intervals leave out
+names = [quality_flags(), {'single_scan', 'k_resolution_missing'}];
 counts = zeros(size(names));
 for k = 1:numel(names)
     kind = 'scan';
@@ -951,20 +1028,30 @@ scan = strcmp(rows.row, 'scan');
 populations = struct('scans_compared', nnz(isfinite(rows.two_gain_1(scan))), ...
     'two_supported', nnz(rows.populations_1(scan) == 2), ...
     'two_at_charge_position', nnz(isfinite(rows.charge_position_e(scan))));
-[~, ~, ~, ~, k_source] = INV.CALIB_K(100e-9, cfg);
+% One diameter and resolution, only the source of the uncertainty is read
+[~, ~, ~, ~, k_source] = INV.CALIB_K(100e-9, cfg, [18, 18]);
 settings.k_curve = labels.curve;
 settings.k_enabled = labels.enabled;
 settings.k_uncertainty_mode = labels.uncertainty_mode;
 settings.k_uncertainty_source = k_source.uncertainty_source;
+settings.k_part_names = k_source.part_names;
+settings.k_part_variables = k_source.part_variables;
+settings.k_part_variances = k_source.part_variances;
 settings.k_uncertainty_applied = false;
 notes = {['The AAC transfer function, scan mixing, impactor and size ' ...
     'distribution across the setpoint are not used.'], ...
     'The uncertainty of the charge fractions is not included.'};
 if any(strcmp(k_source.uncertainty_source, {'none', 'disabled'}))
     notes{end+1} = 'No uncertainty of k(dm) is configured, none enters the intervals.';
+elseif strcmp(k_source.uncertainty_source, 'curve_parts')
+    notes{end+1} = ['The columns k_sd_rel and k_part hold the uncertainty of ' ...
+        'k(dm), with variables shared by every row. Those of a setpoint with ' ...
+        'several scans are approximate, the scan rows are exact. The intervals ' ...
+        'and power laws hold the fit and repeat terms only.'];
 else
     notes{end+1} = ['An uncertainty of k(dm) is configured and not applied, ' ...
-        'the intervals and power laws hold the fit and repeat terms only.'];
+        'the intervals and power laws hold the fit and repeat terms only. ' ...
+        'k_sd_rel of a setpoint whose scans differ in it is approximate.'];
 end
 record = struct('sweeps', {{sweeps.key}}, 'scan_rows', nnz(strcmp(rows.row, 'scan')), ...
     'setpoint_rows', nnz(strcmp(rows.row, 'setpoint')), 'flag_names', {names}, ...

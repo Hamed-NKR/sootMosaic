@@ -158,7 +158,8 @@ SOFTWARE.
   (2025, SI Sec. S3 and Fig. S3) for the PEG points and the fitted factor;
   Kiasadegh et al. (2026, supplement Tables S6 and S10), Sapkota et al.
   (2026, supplement Fig. S2), Johnson et al. (2020, Fig. 6) and Tavakoli and
-  Olfert (2014, Figs. 3b and 4) for the Santovac and DOS tests.
+  Olfert (2014, Figs. 3b and 4) for the Santovac and DOS tests; JCGM
+  100:2008 (4.3.7) for an effect known by its limits.
   Earlier calibration code was read as a model of the density-ratio
   correction of Perraud, Smith and Olfert (2023) and Kiasadegh et al.
   (2026, Eqs. 33-34), no code text adopted.

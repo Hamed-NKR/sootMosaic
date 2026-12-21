@@ -466,7 +466,8 @@ function check_calibration(sweeps, cfg)
 % A measured density needs the campaign uncertainty of k(dm) before any run....
     % ...The driver propagates one common relative error of k by the delta...
     % ...method, so the coefficient covariance of a calibration data file is...
-    % ...refused here
+    % ...refused here, and the five parts of the curve santovac_dos do not...
+    % ...stand in for a configured value
 if ~cfg.calibration.k_dm.enabled, return; end
 if ~isempty(cfg.calibration.k_dm.data_file)
     fail('Calibration', ['A calibration data file with a coefficient ' ...
@@ -476,7 +477,8 @@ end
 windows = arrayfun(@(s) s.scans(1).config.si.scan.window_min_nm, sweeps);
 [~, u_rel] = INV.CALIB_K(windows(:), cfg);
 if any(~isfinite(u_rel))
-    fail('Calibration', 'Set calibration.k_dm.uncertainty for the campaign.');
+    fail('Calibration', ['Set calibration.k_dm.uncertainty for the ' ...
+        'campaign, the only form of it that this driver carries.']);
 end
 end
 

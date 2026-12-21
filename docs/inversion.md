@@ -233,6 +233,9 @@ Divide each measured effective density by the returned factor once.
 ([section 6 of the defaults](../config/main_inv/DEFAULTS.md#6-calibration-factor-kdm)).
 It has no default, and the procedure file of a tandem run has to name it itself.
 A diameter outside the range of the curve keeps its value and is flagged.
+Pass the resolutions of the AAC and the DMA as a third argument to get the
+uncertainty of `santovac_dos`, its relative SD and the coefficients of its five
+parts. Five variables shared by all densities carry it into ratios and fits.
 Pass a number distribution, its density relation, and the configuration to `INV.MASS`.
 
 ### Average groups and screen setpoints
@@ -483,7 +486,16 @@ result = INV.main_peak_tandem('config/main_inv/main_inv_config.local.json', ...
   of its repeat term and its mean fit variance over the scan count, with the
   Student t factor of `INV.GROUP_AVG`. `INV.POWER_FIT` fits the setpoints
   with the effective variance of section 18 of the defaults. The
-  uncertainty of k(dm) is not carried, as explained below.
+  uncertainty of k(dm) is not in them, as explained below.
+- Calibration columns. `dma_resolution_1` and `aac_resolution_1` are the sheath
+  over the aerosol flow of each classifier. `k_sd_rel` is the relative SD of
+  k(dm), and `k_part_level_1`, `k_part_slope_1`, `k_part_aac_1`,
+  `k_part_dma_1` and `k_part_ends_1` are the coefficients of its five parts for
+  `santovac_dos` without a configured uncertainty (section 6 of the defaults).
+  The coefficients of a setpoint with several scans are an approximation, from
+  scans that are each perturbed and then averaged as the density is, and its
+  `notes` say so. `k_curve`, `k_enabled_1` and `k_uncertainty_mode`
+  (`five_parts`, `single_value`, `data_file` or `none`) stand in every table.
 - Files. Each sweep writes `<day>_<sweep name>_peak.csv` with one row per
   scan and one per setpoint (`row` is `scan` or `setpoint`). The run writes `inv_peak_fits.csv` with one
   power law per density, population (`one`, or `larger` for the population of
@@ -511,6 +523,7 @@ and is listed in the doubtful file for a second look.
 | `below_counter_plateau` | The diameter lies below the join of the soot counting curve |
 | `k_out_of_range` | The diameter lies outside the range of k(dm) |
 | `no_record` | The scan has no complete raw record |
+| `k_resolution_missing` | A classifier resolution is not recorded, so the uncertainty of k(dm) of the row is empty. The density stays, and so does its place in the power laws without flagged points |
 | `single_scan` | The step holds one scan, its interval has no repeat term |
 
 The pass ignores the AAC transfer function, the slope of the size
@@ -518,10 +531,11 @@ distribution across the setpoint, the impactor and the scan mixing beyond
 the logged delay. `dlnrho_per_s` converts any delay question into a change
 of density by one multiplication.
 
-The pass does not carry the uncertainty of k(dm). The intervals and power
-laws hold the fit and repeat terms only, so they are narrower than intervals
+The intervals and power laws leave out the uncertainty of k(dm). They hold the
+fit and repeat terms only, so they are narrower than intervals
 that include it, and the run record names a configured uncertainty as not
-applied. `INV.CALIB_K` gives this uncertainty as systematic per campaign,
+applied. With the calibration columns a caller adds it, with one draw of the
+five variables for all rows. `INV.CALIB_K` gives this uncertainty as systematic per campaign,
 shared by every density of a campaign. Carried in full it would add its
 variance to each setpoint interval and a covariance between the setpoints.
 A single configured value is the same relative uncertainty at every diameter
@@ -530,6 +544,44 @@ k(dm) it would widen the SD of rho_ref and leave that of Dm unchanged.
 Outside that range `INV.CALIB_K` doubles the value, and an uncertainty from
 a calibration data file changes with diameter, so either can also widen the
 SD of Dm.
+
+#### Uncertainty of k(dm) in a derived quantity
+
+The five variables of `santovac_dos` are common to all scans. One draw
+perturbs every scan, the scans of a setpoint are averaged as their density is,
+and the derived quantity is calculated from the averages. The example stops when
+a scan with a size has no coefficients, since leaving it out would change the
+average.
+
+```matlab
+names = {'k_part_level_1', 'k_part_slope_1', 'k_part_aac_1', ...
+    'k_part_dma_1', 'k_part_ends_1'};
+scan = result.rows(strcmp(result.rows.row, 'scan') & ...
+    isfinite(result.rows.dm_nm), :);
+empty = any(isnan(scan{:, names}), 2);
+if any(empty)
+    error(['%d scans have a size and no uncertainty of k(dm). See the flag ' ...
+        'k_resolution_missing and the column k_uncertainty_mode.'], nnz(empty));
+end
+group = findgroups(scan.sweep_key, scan.step_key);   % scans of one setpoint
+n = 20000;
+z = [randn(2, n); 2*rand(3, n)-1];              % one set per draw, for all scans
+e = max(scan{:, names}*z, -0.95);               % scans by draws, 1 + e kept positive
+log_rho = log(scan.rho_kg_m3)-log(1+e);         % every scan perturbed
+log_step = splitapply(@(v) mean(v, 1), log_rho, group);  % then averaged
+log_dm = splitapply(@mean, log(scan.dm_nm), group);
+b = [ones(size(log_dm)), log_dm]\log_step;      % power law of every draw
+Dm_sd = std(3+b(2, :));
+```
+
+By hand, for a setpoint of two scans at 1000 and 1040 kg/m3 with first
+coefficients of 0.040 and 0.050, a draw of z1 = 1 and the other variables at
+zero gives 1000/1.040 = 961.54 and 1040/1.050 = 990.48. The setpoint moves from
+sqrt(1000*1040) = 1019.80 to sqrt(961.54*990.48) = 975.90 kg/m3. For a 95
+percent interval both normal rows of `z` are divided by one common
+`sqrt(sum(randn(3, n).^2, 1)/3)`, as section 6 of the defaults describes. The
+lower limit of 0.05 for 1 + e is numerical, and the number of values it changes
+belongs beside the result.
 
 ## Validate the procedure
 
