@@ -315,9 +315,11 @@ switch lower(char(entry_type))
         color = '#0072B2'; secondary = '#005A9C';
     case {'high_agglomeration', 'high_agglom', 'ex_agglomeration', 'exaglom'}
         color = '#D55E00'; secondary = '#C45100';
-    case {'moderate_collapse', 'moderate_agglomeration', 'mod_collapse', 'hal'}
+    case {'moderate_flocculation', 'mod_floc', 'moderate_collapse', ...
+            'moderate_agglomeration', 'mod_collapse', 'hal'}
         color = '#009E73'; secondary = '#007A59';
-    case {'extra_collapse', 'extreme_collapse', 'ex_collapse', 'excolaps'}
+    case {'extreme_flocculation', 'ex_floc', 'extra_collapse', ...
+            'extreme_collapse', 'ex_collapse', 'excolaps'}
         color = '#CC79A7'; secondary = '#9E4F7F';
     otherwise
         color = '#0072B2'; secondary = '#005A9C';

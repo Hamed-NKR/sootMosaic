@@ -8,16 +8,20 @@ function result = SELECT_SCANS(imports, cases, cfg)
 %         ...dilution_factor. Optional exclude, reason, expected_count,...
 %         ...flags and flow_checks apply to the original case indices....
 %         ...Each flow check names a field and setpoint_lpm
-%     cfg: Resolved configuration containing exclusion rules
+%     cfg: Resolved configuration containing exclusion rules. The counter...
+%         ...range check of database scans divides by the live time of...
+%         ...observation.dead_time_unit, as OBSERVATION does
 % ----------------------------------------------------------------------- %
 %
 % Outputs:
 %     result: Accepted cases, original case indices, exclusion reasons...
 %         ...and group membership. Summaries retain per-bin counts;...
-%         ...dilution factors remain metadata
+%         ...dilution factors remain metadata. A counter check that the...
+%         ...nominal bin time cannot decide is reported as unresolved
 % ----------------------------------------------------------------------- %
 % Method: Pooled variance identity, sum of within- and between-group...
-%     ...squared deviations; Wiedensohler et al. (2012, Appendix A1).
+%     ...squared deviations; Wiedensohler et al. (2012, Appendix A1);...
+%     ...SMPS 3789 counter manual, live-time correction (p. 5-2).
 
 if ~iscell(imports), imports = {imports}; end
 if istable(cases), cases = table2struct(cases); end
@@ -92,8 +96,11 @@ for c = 1:numel(cases)
             result.report{end+1} = sprintf( ...
                 'Case %d scan %d lacks charger inlet concentration for X3.', c, index);
         end
-        reason = screen(scan, item, cfg);
+        [reason, note] = screen(scan, item, cfg);
         if ~isempty(reason), exclude(index, reason); continue; end
+        if ~isempty(note)
+            result.report{end+1} = sprintf('Case %d scan %d: %s', c, index, note);
+        end
         scan.campaign_dilution_factor = factors(position);
         scan.group = item.group;
         if isfield(item, 'flags') && ~isempty(item.flags)
@@ -137,8 +144,11 @@ end
     end
 end
 
-function reason = screen(scan, item, cfg)
+function [reason, note] = screen(scan, item, cfg)
+% Exclusion reason of one scan, empty when it is kept, and a report note...
+%     ...for a check that stays unresolved
 reason = '';
+note = '';
 data = scan.data.scan;
 if cfg.exclusion.invalid_record && isfield(data, 'valid') && ...
         isequal(data.valid, false)
@@ -178,6 +188,7 @@ if isfield(item, 'flow_checks')
     end
 end
 counter = [];
+known = true;
 if isfield(scan, 'counter_cm3_inv')
     counter = scan.counter_cm3_inv;
 elseif strcmp(scan.source_kind, 'smps_database')
@@ -192,14 +203,22 @@ elseif strcmp(scan.source_kind, 'smps_database')
             ~isscalar(dt) || ~isfinite(dt) || dt <= 0
         fail('CountingExposure', 'Recorded counting exposure must be positive.');
     end
-    counter = scan.channels.values ./ (flow * 1000/60 * dt);
+    % Detector concentration before dilution over the live time of each...
+    %     ...bin, the exposure of OBSERVATION. With the dead-time unit...
+    %     ...unknown the nominal bin time gives a lower bound
+    [live_s, known] = live_exposure(scan, cfg, 'SELECT_SCANS');
+    counter = scan.channels.values ./ (flow * 1000/60 * live_s);
 end
-if ~isempty(counter) && ~isempty(cfg.exclusion.counter_limit_cm3_inv) && ...
-        any(counter > cfg.exclusion.counter_limit_cm3_inv)
+limit = cfg.exclusion.counter_limit_cm3_inv;
+if ~isempty(counter) && ~isempty(limit) && any(counter > limit)
     reason = 'X3: counter single-count range exceeded';
 elseif isfield(scan, 'charger_concentration_cm3_inv') && ...
         any(scan.charger_concentration_cm3_inv > cfg.exclusion.charger_limit_cm3_inv)
     reason = 'X3: charger concentration limit exceeded';
+elseif ~isempty(counter) && ~isempty(limit) && ~known
+    % A lower bound within the limit leaves the counter check open
+    note = ['X3 counter check unresolved, the dead-time unit is unknown ' ...
+        'and the live time may be shorter than the bin time.'];
 end
 end
 

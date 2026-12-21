@@ -154,6 +154,8 @@ registries accept `extends`, with parent files relative to the overlay.
 | Object arrays with unique IDs | Merge entries by ID |
 
 `config/sources/sources.local.json` overlays the sources registry.
+`SOOTMOSAIC_SOURCES_LOCAL` names another overlay file, and Git ignores
+`config/sources/sources.local*.json`.
 The shared reader warns on unknown dictionary keys. `struct('Strict', true)`
 turns those warnings into errors when passed to `UTILS.CONFIG_READ` or as
 the fourth argument of `UTILS.MODEL_PROFILE`. Task readers check required fields.
@@ -268,12 +270,12 @@ companion. It reads `dist_grp` and `test_condition`, then writes
 
 ```matlab
 source_file = fullfile('data', 'experimental_effective_density', ...
-    'Effective_Density_Compiled-17_Mar_2025-05_00_44.mat');
+    'Effective_Density_Compiled-09_Dec_2026.mat');
 output_file = fullfile('data', 'experimental_effective_density', ...
     'effective_density_validation_data.mat');
 UTILS.NORMALIZE_EFFECTIVE_DENSITY_DATA(source_file, output_file, ...
     'ExpectedSourceSHA256', ...
-    '3EEF1BC1981EE654BA5FE0198AF50EA977DAEFA5973D37AE27DD787A5844048C');
+    '1A70C65EB3299039662DD05FE579B62507FB20F5A17D53B8BD9AA56DC58F1274');
 ```
 
 Set validation `sources.ld2.file` to the final LD2 file and confirm the TEM
@@ -295,14 +297,17 @@ route B corrections, repeat pooling, and charge-model selection.
 
 ## Checking the install
 
-Run all 38 QA functions. A pass prints one `PASS TEST_...`
+Run all 49 QA functions. A pass prints one `PASS TEST_...`
 line per file, with all returned `pass` flags true. These checks use synthetic
-inputs or source inspection. Expected-warning cases can print warnings.
+inputs or source inspection. Expected-warning cases can print warnings. The
+loop takes two to three hours on a laptop. The longest file by far is `TEST_INV_TANDEM`, which runs
+synthetic sweeps through the tandem driver. `TEST_INV_COVERAGE` runs at its
+smoke level, one case of a subset of rows. Every row runs at the `short` level.
 
 ```matlab
 warning('on', 'all')
 checks = dir(fullfile('+QA', 'TEST_*.m'));
-assert(numel(checks) == 38)
+assert(numel(checks) == 49)
 for k = 1:numel(checks)
     [~, name] = fileparts(checks(k).name);
     report = feval(['QA.' name]);

@@ -46,10 +46,11 @@ if ~isfield(source, 'dist_grp') || ~isstruct(source.dist_grp)
 end
 
 legacy_groups = source.dist_grp(:);
+% The IDs are the keys of stored density tables, the labels are display text
 condition_ids = ["low_agglomeration"; "moderate_collapse"; ...
     "high_agglomeration"; "extensive_collapse"];
-default_labels = ["Low agglomeration"; "Moderate collapse"; ...
-    "High agglomeration"; "Extensive collapse"];
+default_labels = ["Low agglomeration"; "Moderate flocculation"; ...
+    "High agglomeration"; "Extreme flocculation"];
 if numel(legacy_groups) ~= numel(condition_ids)
     error('sootMosaic:NORMALIZE_EFFECTIVE_DENSITY_DATA:UnexpectedGroupCount', ...
         'Expected four condition groups but found %d.', numel(legacy_groups));

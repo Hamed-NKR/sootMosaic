@@ -93,7 +93,7 @@
     },
     {
       "id": "moderate_collapse",
-      "label": "Moderate collapse",
+      "label": "Moderate flocculation",
       "enabled": false,
       "include": {
         "dpp_vs_da": false,
@@ -116,7 +116,7 @@
     },
     {
       "id": "extensive_collapse",
-      "label": "Extensive collapse",
+      "label": "Extreme flocculation",
       "enabled": false,
       "include": {
         "dpp_vs_da": false,

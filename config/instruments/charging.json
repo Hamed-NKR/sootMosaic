@@ -46,6 +46,18 @@
       "citation": "Gopalakrishnan et al. (2013), Eq. (10), Table 2, spherical PA/(pi Rs^2) = 1.00, conducting particles with image potential. Rows a0 to a3, columns n = -2,-1,0,1,2; natural log and exponential, diameter in nm.",
       "page": "Table 2: printed 140 (PDF 15); Eq. (10): printed 143 (PDF 18); spherical simulations: 134-136 (PDF 9-11)",
       "ratio_note": "The spherical regression supplies charges -2 through 2 only. The full-charge sensitivity model remains incomplete because its higher-charge ion-mobility ratio is not established by the cited source."
+    },
+    {
+      "id": "soft_xray_fuchs",
+      "ion_mobility_ratio": 0.957,
+      "coefficients": [
+        [1.34, 204],
+        [1.40, 177]
+      ],
+      "coefficients_state": "ready",
+      "citation": "Tigges et al. (2015), J. Aerosol Sci. 90, 77-86, Table 2. Ion values of the limiting-sphere calculation in INV.CHARGE_FUCHS. Rows positive and negative ion, columns mobility in cm2/(V s) and mass in u. The source prints no gas state for them, INV.CHARGE_FUCHS takes 298.15 K and 101325 Pa (DEFAULTS.md, section 3).",
+      "page": "Table 2: printed 82 (PDF 6); ratio of the mobilities: printed 83 (PDF 7)",
+      "ratio_note": "Tigges et al. (2015), J. Aerosol Sci. 90, p. 83: positive/negative ion mobility ratio 0.957. Reported only, the calculation uses the two mobilities."
     }
   ]
 }

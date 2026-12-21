@@ -56,7 +56,7 @@ describes the grouped density file used by the validation example.
    ```
 
 The [full setup guide](docs/getting_started.md) covers dependencies, data,
-the remaining stages, and all 38 quality-assurance (QA) checks. Main scripts clear workspace
+the remaining stages, and all 49 quality-assurance (QA) checks. Main scripts clear workspace
 variables and figures. Save them before running.
 
 ## The stages
@@ -161,13 +161,22 @@ control condition mappings, fits, reference relations, and exports.
 
 ## Inversion of tandem data
 
-- Readers load SMPS exports, SMPS database records and AAC scans together with their recorded flows, pressure and temperature.
-- Forward models of the classifiers, particle charging, tube losses and counter efficiency turn each scan into a matrix problem.
-- Regularized solvers recover the size distribution of each scan. Separate functions give its posterior covariance and fit lognormal peaks.
+- Readers load SMPS exports, SMPS database records and AAC scans together with their recorded flows, pressure and temperature. A database read limited to listed record ids converts the count arrays of other records only when a listed record is incomplete.
+- Forward models of the classifiers, particle charging, tube losses and counter efficiency turn each scan into a matrix problem. Raw SMPS scans follow the recorded voltage command, with the laminar transit through the classifier column and the split flow of the counter tube included. The tube before the make-up tee can follow the recorded tube length of each scan, and sample lines can be listed per kind of scan. The optional laminar up-scan area correction follows Collins et al. (2004, Eq. 9) and defaults to false.
+- Regularized solvers recover the size distribution of each scan. The nonnegative least-squares systems are solved by block exchanges (Portugal et al. 1994, Kim and Park 2011) finished by single steps of the active-set method (Lawson and Hanson 1974), with the built-in active-set solver as the fallback. Separate functions give its posterior covariance and fit lognormal peaks.
 - Density calibration, mass integration and group averaging give effective density and mass concentration with intervals.
+- The density calibration factor is a named choice, `calibration.k_dm.curve`, which every procedure file of a tandem run states and every result table repeats. `santovac_dos` is the mean of four published studies of Santovac and DOS droplets (references 13 and 17 to 19), and `peg_200` is the PEG-200 curve of reference 15. `santovac_dos` carries an uncertainty in five parts, the level and slope of the four studies, the resolution of each classifier and the ends of the range, 5 to 9 percent of the factor. Its variables are shared by all densities, so a sampler carries it into ratios and exponents. See [Calibration factor](config/main_inv/DEFAULTS.md#6-calibration-factor-kdm).
+- `INV.main_inv_tandem` reads the sweeps of a campaign table and re-processes each through a 2D inversion into effective density against mobility diameter, pooled per condition. Every sweep scan of the table enters unless the table excludes it or it has neither a complete record nor an MCC-off export. Per-setpoint 1D checks run beside it on request. With `run.checkpoint` true, each finished 2D inversion that builds its own kernel is saved as one file under `checkpoints/solves` in the output folder, and a run that stops part-way continues from those files when started again with `opts.Resume`.
+- `INV.main_peak_tandem` gives one effective density per scan from its raw counts as a reference for the 2D result. It fits a lognormal population through single and multiple charges, reporting two populations where supported. With `tandem.peak_curve` set to `smooth`, size is the highest point of a smooth curve without an assumed shape (references 17, 20 and 21), and each setpoint carries limits from simulated scans. Unweighted power laws include every setpoint with a size, with limit-only setpoints reported beside them (references 22 and 23). Every logged scan keeps a row and any flags. The pass writes sweep tables, power laws and a run record. See the [peak-only pass](docs/inversion.md#peak-only-pass).
+- A validation suite scores interval coverage on synthetic scans, and a release gate ties its result to the code and configuration it ran on.
 
 The [inversion guide](docs/inversion.md) covers configuration, call order,
 and the function reference for `+INV`.
+
+Charge fractions behind the neutralizer come from published tables or from one
+calculation for every size and charge (`INV.CHARGE_FUCHS`, after Fuchs 1963 and
+Tigges et al. 2015). The guide lists the
+[charge models](docs/inversion.md#counting-efficiency-and-charge).
 
 ## Soot as a mosaic
 
@@ -235,3 +244,10 @@ Record the code revision and model profile with reported simulations.
 14. tandem (software), release v2.0.0. https://github.com/cambustion/tandem.
 15. Sapkota, N., Sipkens, T. A., & Rogak, S. N. (2025). Charging equivalent diameter relation for sodium chloride and soot aggregates using electrical low-pressure impactor. Aerosol Science and Technology, 59(9), 1053-1064. DOI 10.1080/02786826.2025.2519093.
 16. Kiasadegh, M. (2025). ACORC: Aerosol Classifier Operational Range Calculator (DMA, AAC, CPMA). Zenodo. DOI 10.5281/zenodo.15620940.
+17. Sapkota, N., Mehri, R., Corbin, J. C., Rogak, S. N., & Sipkens, T. A. (2026). Improved relationships between the effective density and morphology of compacted soot. Journal of Aerosol Science, 194, 106768. DOI 10.1016/j.jaerosci.2026.106768.
+18. Johnson, T. J., Nishida, R. T., Irwin, M., Symonds, J. P. R., Olfert, J. S., & Boies, A. M. (2020). Measuring the bipolar charge distribution of nanoparticles: Review of methodologies and development using the Aerodynamic Aerosol Classifier. Journal of Aerosol Science, 143, 105526. DOI 10.1016/j.jaerosci.2020.105526.
+19. Tavakoli, F., & Olfert, J. S. (2014). Determination of particle mass, effective density, mass-mobility exponent, and dynamic shape factor using an aerodynamic aerosol classifier and a differential mobility analyzer in tandem. Journal of Aerosol Science, 75, 35-42. DOI 10.1016/j.jaerosci.2014.04.010.
+20. Inversion methods to determine two-dimensional aerosol mass-mobility distributions II. Existing and novel Bayesian methods. Journal of Aerosol Science (2020), 146, 105565. DOI 10.1016/j.jaerosci.2020.105565.
+21. Aerosol size distribution inversion code, revision `9ad0a39`. [Source repository](https://github.com/tsipkens/pydias).
+22. Longitudinal data analysis using generalized linear models. Biometrika (1986), 73(1), 13-22. DOI 10.1093/biomet/73.1.13.
+23. A practitioner's guide to cluster-robust inference. Journal of Human Resources (2015), 50(2), 317-372. DOI 10.3368/jhr.50.2.317.

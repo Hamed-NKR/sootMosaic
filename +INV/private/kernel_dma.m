@@ -11,6 +11,10 @@ function [k, info] = kernel_dma(dm, voltage, cfg, draw, caller)
 %     140, 105484, doi:10.1016/j.jaerosci.2019.105484.
 % Modified 18 Nov 2026: shared accumulation with existing physical calls,...
 %     ...recorded polarity, charge tails, external paths and loss diagnostics.
+% Modified 21 Nov 2026: DMA sizing scale and the draw passed to CPC_EFF.
+% Modified 26 Nov 2026: counting efficiency read only where the classifier...
+%     ...passes particles, an empty request for a block without response.
+% Modified 30 Nov 2026: one transfer call per charge state for all voltages.
 % The complete GPL-3 text is supplied in the repository LICENSE file.
 require_recorded(cfg, {'scan.neutralizer_on', 'scan.particle_polarity'}, caller);
 if ~isequal(cfg.scan.neutralizer_on, true) || ...
@@ -41,13 +45,17 @@ if strcmp(cfg.scan.particle_polarity, 'negative'), sign_value = -1; end
 if any(sign(charges) ~= sign_value) || any(~isfinite(f(:)))
     error(['sootMosaic:' caller ':Charge'], 'Charge states must match the recorded polarity.');
 end
-z1 = params.constants.e_c*cc./(3*pi*mu*dm);
+% The DMA classifies dm_c = dm/dma_sizing_scale_1 at the voltage of dm
+dm_c = dm/draw.dma_sizing_scale_1;
+cc_c = cc;
+if draw.dma_sizing_scale_1 ~= 1, [~, ~, cc_c] = INV.GAS(t, p, dm_c, cfg); end
+z1 = params.constants.e_c*cc_c./(3*pi*mu*dm_c);
 k = zeros(numel(voltage), numel(dm));
-for j = 1:numel(charges)
-    for i = 1:numel(voltage)
-        omega = INV.TFER_DMA(abs(charges(j))*z1, voltage(i), ...
+if ~isempty(voltage)
+    for j = 1:numel(charges)
+        omega = INV.TFER_DMA(abs(charges(j))*z1, voltage(:), ...
             charges(j), cfg, draw.diffusing_1);
-        k(i, :) = k(i, :) + f(:, j).'.*omega(:).';
+        k(:, :) = k + f(:, j).'.*reshape(omega, numel(voltage), numel(dm));
     end
 end
 [internal, internal_info] = INV.PENETRATION(dm, t, p, ...
@@ -81,13 +89,23 @@ for j = 1:numel(tubes)
     loss = loss.*INV.PENETRATION(dm, t, p, tube.flow_lpm, cfg, ...
         'tube', tube.length_m*draw.penetration_length_scale_1);
 end
-[eta, cpc_info] = INV.CPC_EFF(dm, cfg);
+% Reading the efficiency only where the classifier passes particles. The...
+%     ...other columns stay zero for any efficiency within zero and one, so...
+%     ...an efficiency table needs to cover the classifier response only. A...
+%     ...block without response still checks the configuration and the...
+%     ...draw, with an empty request and empty diagnostics
+reach = any(k > 0, 1);
+eta = zeros(size(dm));
+[eta(reach), cpc_info] = INV.CPC_EFF(dm(reach), cfg, draw);
 if draw.cpc_scale_1 < 1-cpc_info.unity_margin_ratio
     error(['sootMosaic:' caller ':EfficiencyDraw'], 'Efficiency draw exceeds the sourced deficit.');
 end
-loss = loss.*eta*draw.cpc_scale_1;
+% The soot_fit model applies the amplitude draw itself, other models do not
+amplitude = draw.cpc_scale_1;
+if isfield(cpc_info, 'model') && strcmp(cpc_info.model, 'soot_fit'), amplitude = 1; end
+loss = loss.*eta*amplitude;
 k = flow_ratio*k.*loss(:).';
 info = struct('charge', charge_info, 'loss_1', loss, ...
     'internal', internal_info, 'dma', dma_info, 'cpc', cpc_info, ...
-    'aerosol_over_sample_flow_1', flow_ratio);
+    'cpc_reach_1', reach, 'aerosol_over_sample_flow_1', flow_ratio);
 end

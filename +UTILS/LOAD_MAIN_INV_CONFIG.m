@@ -16,7 +16,9 @@ function cfg = LOAD_MAIN_INV_CONFIG(config_path, data, campaign, opts)
 %         ...RequiredPaths lists inputs needed by the calling stage....
 %         ...Derived supplies X values. TestFixture allows explicit grid...
 %         ...limits. ConfigDirectory and RegistryDirectory select fixture...
-%         ...folders without changing the tracked files
+%         ...folders without changing the tracked files. A dictionary row...
+%         ...with status retired is refused by name with the key that...
+%         ...replaces it, an explicit null included
 % ----------------------------------------------------------------------- %
 %
 % Outputs:
@@ -62,8 +64,15 @@ if isempty(config_path)
 end
 dictionary = fullfile(directory, 'main_inv.keys.json');
 rows = read_rows(dictionary);
+% Retired rows pass the raw reading as known keys, only to be refused by...
+%     ...name, and stay out of source selection and conversion
 cfg = read_raw(config_path, dictionary, rows, strict);
+is_retired = cellfun(@(r) strcmp(option(r, 'status', ''), 'retired'), rows);
+refuse_retired(cfg, rows(is_retired));
+rows = rows(~is_retired);
 original = cfg;
+% Fixture runs are marked for the counting efficiency checks of measured data
+cfg.test_fixture = fixture;
 [cfg.model, ~, cfg.model_params, cfg.model_source] = ...
     UTILS.MODEL_PROFILE(cfg.model_profile, 'INV', ...
     option(cfg, 'model_overrides', struct()), struct('Strict', strict));
@@ -215,6 +224,9 @@ for k = 1:numel(rows)
     if strcmp(row.type, 'list of objects')
         validate_children(value, p, rows);
     end
+    if strcmp(p, 'uncertainty.kernel_term_ranges')
+        validate_kernel_terms(value);
+    end
     cfg = put_path(cfg, strsplit(p, '.'), value);
     record.code = code;
     record.effective_code = effective;
@@ -228,6 +240,18 @@ for k = 1:numel(rows)
         record.from_config = false;
     end
     cfg.reading(end + 1, 1) = record;
+end
+
+% One counting-efficiency entry per detector mode text
+modes = get_path(cfg, 'cpc.soot_fit.mode_sets');
+if iscell(modes)
+    names = cell(size(modes));
+    for k = 1:numel(modes)
+        names{k} = modes{k}.detector_mode;
+    end
+    if numel(unique(names)) ~= numel(names)
+        fail('DuplicateMode', 'Two soot_fit entries share one detector mode.');
+    end
 end
 
 % Matching the logged nozzle against the cited range of its registry entry
@@ -327,6 +351,28 @@ else
     record.notes = {'digest skipped, no JVM'};
 end
 cfg.provenance.dictionary = record;
+end
+
+function refuse_retired(cfg, retired)
+% Refuses a configuration that sets a retired key, explicit null included,...
+%     ...and names the key that replaces it. The old value is never carried...
+%     ...over, since the replacement means something else
+for k = 1:numel(retired)
+    row = retired{k};
+    object = cfg;
+    present = true;
+    for part = strsplit(row.path, '.')
+        if ~isstruct(object) || ~isscalar(object) || ~isfield(object, part{1})
+            present = false;
+            break
+        end
+        object = object.(part{1});
+    end
+    if present
+        fail('RetiredKey', sprintf('%s is retired. Set %s instead. %s', ...
+            row.path, row.replaced_by, row.message));
+    end
+end
 end
 
 function [values, reasons] = campaign_values(row)
@@ -450,6 +496,11 @@ if isnumeric(value)
         fail('InvalidSource', ['Selected number is outside its bounds: ' row.path]);
     end
 end
+% The bound on the uncovered response is a share below one, [0, 1)
+if strcmp(row.path, 'dma_scan.uncovered_response_max_1') && ...
+        isnumeric(value) && any(value(:) >= 1)
+    fail('InvalidSource', ['Selected number must lie below one: ' row.path]);
+end
 if isfield(row, 'length') && numel(value) ~= row.length
     fail('InvalidSource', ['Selected vector has the wrong length: ' row.path]);
 end
@@ -458,6 +509,54 @@ if isfield(row, 'allowed')
     if ~iscell(allowed), allowed = num2cell(allowed); end
     if ~any(cellfun(@(x) isequaln(x, value), allowed))
         fail('InvalidSource', ['Selected value is not allowed: ' row.path]);
+    end
+end
+end
+
+function validate_kernel_terms(values)
+% Checking the parameters of the drawn kernel terms. A common mask of the...
+    % ...covered voltage history needs a finite support, so the fields that...
+    % ...move it take a distribution of finite support only, uniform,...
+    % ...truncated_normal with stated limits, or trapezoid for...
+    % ...delay_offset_s. This is a project constraint, DEFAULTS.md section 5
+history = {'dma_sheath_scale_1', 'dma_aerosol_scale_1', 'tau_s_s', ...
+    'delay_offset_s'};
+for k = 1:numel(values)
+    term = values{k};
+    if ~isfield(term, 'field') || ~isfield(term, 'distribution'), continue; end
+    field = term.field;
+    p = [];
+    if isfield(term, 'parameters'), p = double(term.parameters(:)'); end
+    label = ['uncertainty.kernel_term_ranges term ' field];
+    if any(strcmp(field, history))
+        if strcmp(term.distribution, 'normal')
+            fail('InvalidSource', [label ' takes a bounded distribution. ' ...
+                'A plain normal has no finite support, so the bins its ' ...
+                'draws reach cannot be masked. Give uniform limits, or ' ...
+                'truncated_normal with [parent_mean, parent_sd, lower, ' ...
+                'upper] at stated ' ...
+                'physical limits.']);
+        end
+        bounded = {'uniform', 'truncated_normal'};
+        if strcmp(field, 'delay_offset_s'), bounded{end+1} = 'trapezoid'; end %#ok<AGROW>
+        if ~any(strcmp(term.distribution, bounded))
+            fail('InvalidSource', [label ' needs ' strjoin(bounded, ', ') '.']);
+        end
+    end
+    switch term.distribution
+        case 'uniform'
+            valid = numel(p) == 2 && p(1) < p(2);
+        case 'truncated_normal'
+            valid = numel(p) == 4 && p(2) > 0 && p(3) < p(4);
+        case 'trapezoid'
+            valid = numel(p) == 4 && p(1) <= p(2) && p(3) <= p(4) && ...
+                p(1) + p(3) < p(2) + p(4);
+        otherwise
+            valid = true;
+    end
+    if ~valid
+        fail('InvalidSource', [label ' has parameters that do not fit ' ...
+            'its distribution.']);
     end
 end
 end

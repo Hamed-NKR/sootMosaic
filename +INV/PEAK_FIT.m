@@ -23,17 +23,41 @@ function result = PEAK_FIT(obs, grid, cfg, impactor, options)
 %     options: evidence_inversion takes one selected_1 entry of BAYESF for...
 %         ...this route A scan on this grid (map_cm3_inv, lambda_cm3,...
 %         ...resolved_1), computed by the caller with the full kernel
+%     options: reduction_model fits an MCC-off SMPS export in export space....
+%         ...It holds dead_time_factor_1 (C, one value per acquisition bin),...
+%         ...channel_map_1 (R, channels by bins, fractional splitting) and...
+%         ...channel_factor_cm3_inv_per_count (D, one value per channel,...
+%         ...without the export dilution). The model is E[y] = f D R C A x...
+%         ...with f the campaign dilution ratio of the observation and A the...
+%         ...raw-count kernel of raw_observation, which is required. The...
+%         ...covariance is f^2 D R C S C' R' D' with S diagonal, S = max(mu,...
+%         ...variance.floor_counts) unless count_variance_counts2 is given,...
+%         ...a function of the fitted bin counts that returns the bin...
+%         ...variances (counts^2). The observation must carry the export...
+%         ...representation. Diagonal fits of a reduced observation under...
+%         ...the soot_fit efficiency read efficiency_replaced, applied once...
+%         ...and for the kernel_draw in force (omitted means nominal);...
+%         ...export-space fits read values. variance_space, export or...
+%         ...replacement, states the space of the variance_function result...
+%         ...for such an observation. Export variances are multiplied by F^2...
+%         ...and replacement variances need variance_draw equal to the stored draw
 % Outputs:
 %     result: One-population CMD and GSD, conditional intervals, observed...
 %         ...and model window GM, evidence-inversion CMD check, whole-grid...
-%         ...latent distribution, FN/FM, second-population test and...
-%         ...sensitivity, weighted and unweighted fits, profile check with...
-%         ...its agreement flag and interval bootstrap. No channel is removed
+%         ...latent distribution, FN/FM with one-sided upper bounds at...
+%         ...report.bound_level, the population number fraction above the...
+%         ...window top (above_top_fraction_1 of each fit), the...
+%         ...second-population test and sensitivity, weighted and...
+%         ...unweighted fits, profile check with its agreement flag and...
+%         ...interval bootstrap. No channel is removed. The one-sided FN/FM...
+%         ...bound is not yet part of the coverage validation
 % ----------------------------------------------------------------------- %
 % Method: Kiasadegh et al. (2026, Sec. 3.3, Eqs. 25-31), lognormal peak;
 %     ...Sipkens et al. (2020, part I, Eqs. 23 and 28; part II, Eq. 26),
 %     ...forward response and Gaussian information; Sipkens et al. (2023,
-%     ...Eqs. 5-6), observation variance. Poisson fitting, the population
+%     ...Eqs. 5-6), observation variance; SMPS software manual (2019,
+%     ...version 11, pp. 4-4, 4-12 and A-1) for the export-space reduction
+%     ...order. Poisson fitting, the population
 %     ...test, window GM and tail reporting follow
 %     ...config/main_inv/DEFAULTS.md, sections 10 and 11.
 % The profile check flags endpoint differences above 10 percent of the
@@ -48,7 +72,8 @@ allowed = {'kernel_draw', 'raw_observation', 'variance_function', ...
     'mass_kg', 'software_mode_nm', 'impactor_d50_nm', ...
     'reduction_validated_1', 'charge_setting_known_1', ...
     'profile_check_1', 'bootstrap_max_count', 'raw_counts_count', ...
-    'distribution_covariance_cm6_inv', 'evidence_inversion'};
+    'distribution_covariance_cm6_inv', 'evidence_inversion', ...
+    'reduction_model', 'variance_space', 'variance_draw'};
 if ~isstruct(options) || ~isscalar(options) || ...
         any(~ismember(fieldnames(options), allowed))
     fail('Options', 'Unknown peak option.');
@@ -62,8 +87,19 @@ window = [cfg.scan.window_min_nm, cfg.scan.window_max_nm];
 context = struct('a', a, 'edges', log(grid.nodes{1}(:)), ...
     'width_min', cfg.peak_fit.first_width_min, 'kind', kind, ...
     'variance', ones(size(y)), 'y', y, 'whitener', []);
-v1 = variance_result(raw, cfg, options, [], kind);
-context.variance = variance_vector(v1, kind, numel(y));
+exported = ~isempty(meta.covariance_function);
+if exported
+    v1 = struct('n_scans', 1, 'source', 'export-space count covariance');
+    % Starting from the unweighted fit, then weighting with its counts
+    start = solve(context, 1, []);
+    if ~start.converged_1
+        fail('Convergence', 'The unweighted export fit did not converge.');
+    end
+    context.whitener = export_whitener(meta, start.latent_cm3_inv);
+else
+    v1 = variance_result(raw, cfg, options, [], kind, obs);
+    context.variance = variance_vector(v1, kind, numel(y));
+end
 if ~isempty(meta.reduction_cm3_inv_count_inv)
     context.variance = max(context.variance, ...
         meta.reduction_cm3_inv_count_inv.^2);
@@ -85,7 +121,9 @@ if isfield(options, 'distribution_covariance_cm6_inv')
     if flag ~= 0, fail('Covariance', 'Require positive covariance.'); end
     context.whitener = factor\eye(numel(y));
 end
-one = solve(context, 1, []);
+warm = [];
+if exported, warm = start.parameter; end
+one = solve(context, 1, warm);
 if ~one.converged_1
     fail('Convergence', 'The one-population fit did not converge.');
 end
@@ -98,9 +136,14 @@ if ~first_weighted.converged_1
 end
 v2 = v1;
 if strcmp(kind, 'poisson')
-    v2 = variance_result(raw, cfg, options, first_weighted.expected, kind);
+    v2 = variance_result(raw, cfg, options, first_weighted.expected, kind, obs);
 end
-weighted_context.variance = variance_vector(v2, kind, numel(y));
+if exported
+    weighted_context.whitener = ...
+        export_whitener(meta, first_weighted.latent_cm3_inv);
+else
+    weighted_context.variance = variance_vector(v2, kind, numel(y));
+end
 if ~isempty(meta.reduction_cm3_inv_count_inv)
     weighted_context.variance = max(weighted_context.variance, ...
         meta.reduction_cm3_inv_count_inv.^2);
@@ -240,7 +283,7 @@ draw = get_option(opt, 'kernel_draw', struct());
 y = o.values(:);
 raw = o;
 meta = struct('kind', '', 'kernel', [], 'reduction_cm3_inv_count_inv', [], ...
-    'tail_allowed_1', false);
+    'tail_allowed_1', false, 'covariance_function', [], 'raw_kernel', []);
 if strcmp(o.route, 'A') && ~o.reduced
     if strcmp(o.quantity, 'raw concentration') && strcmp(o.unit, 'cm^-3')
         if ~isfield(opt, 'raw_counts_count') || ...
@@ -266,12 +309,22 @@ elseif strcmp(o.route, 'B') && o.reduced && ...
         strcmp(o.quantity, 'dN/dlog10Da') && strcmp(o.unit, 'cm^-3')
     kind = 'gaussian';
     a = distribution_rows(o, g);
+    y = efficiency_values(o, c, draw);
 elseif strcmp(o.route, 'B') && o.reduced && ...
         strcmp(o.quantity, 'dN/dlog10Dm') && strcmp(o.unit, 'cm^-3') && ...
         isfield(o, 'mcc_on') && islogical(o.mcc_on) && isscalar(o.mcc_on)
     kind = 'gaussian';
+    if o.mcc_on && isfield(opt, 'reduction_model')
+        fail('MCC', 'The export-space model fits MCC-off exports only.');
+    end
     if o.mcc_on
         a = distribution_rows(o, g);
+        y = efficiency_values(o, c, draw);
+    elseif isfield(opt, 'reduction_model')
+        [a, meta, raw] = export_space(o, g, c, imp, opt, meta);
+        meta.tail_allowed_1 = ...
+            isequal(get_option(opt, 'reduction_validated_1', false), true) && ...
+            isequal(get_option(opt, 'charge_setting_known_1', false), true);
     else
         if ~isfield(opt, 'raw_observation')
             fail('Reduction', 'MCC-off requires a raw-response observation.');
@@ -288,6 +341,7 @@ elseif strcmp(o.route, 'B') && o.reduced && ...
         end
         d = 1./response;
         a = full.*d;
+        y = efficiency_values(o, c, draw);
         meta.reduction_cm3_inv_count_inv = d;
         meta.tail_allowed_1 = ...
             isequal(get_option(opt, ...
@@ -305,6 +359,98 @@ end
 meta.kind = kind;
 end
 
+function y = efficiency_values(o, c, draw)
+% Diagonal fits read the channels with the counter efficiency of CPC_EFF in
+% place of the software array, applied once and for the draw in force
+y = o.values(:);
+% Under soot_fit the replaced channels are required, applied once for this draw
+if isfield(o, 'efficiency_replaced')
+    if ~isequal(get_option(o, 'efficiency_replaced_applied', false), true) || ...
+            ~isequal(get_option(o, 'efficiency_replaced_applications', 0), 1)
+        fail('Efficiency', 'The efficiency factor must be applied exactly once.');
+    end
+    if ~isequaln(efficiency_draw_key(o.efficiency_draw), ...
+            efficiency_draw_key(draw))
+        fail('Efficiency', 'The stored efficiency draw differs from the draw in force.');
+    end
+    y = o.efficiency_replaced(:);
+elseif isfield(c, 'cpc') && isfield(c.cpc, 'efficiency_model') && ...
+        strcmp(c.cpc.efficiency_model, 'soot_fit')
+    fail('Efficiency', 'Under soot_fit the observation must carry efficiency_replaced.');
+end
+end
+
+function [a, meta, raw] = export_space(o, g, c, imp, opt, meta)
+% Rows of E[y] = f D R C A x for an MCC-off export of one scan
+if ~isfield(o, 'representation') || ~strcmp(o.representation, 'export')
+    fail('Representation', ...
+        'The export-space model reads the export representation of the observation.');
+end
+if ~isfield(opt, 'raw_observation')
+    fail('Reduction', 'The export-space model requires the raw-response observation.');
+end
+m = opt.reduction_model;
+needed = {'dead_time_factor_1', 'channel_map_1', ...
+    'channel_factor_cm3_inv_per_count'};
+if ~isstruct(m) || ~isscalar(m) || ~all(isfield(m, needed))
+    fail('Reduction', ['The reduction model needs ' strjoin(needed, ', ') '.']);
+end
+raw = opt.raw_observation;
+[araw, meta.kernel] = INV.KERNEL_1D(g, raw, c, imp, ...
+    get_option(opt, 'kernel_draw', struct()));
+nb = size(araw, 1);
+nc = numel(o.values);
+dead = m.dead_time_factor_1(:);
+map = m.channel_map_1;
+factor = m.channel_factor_cm3_inv_per_count(:);
+if numel(dead) ~= nb || ~isequal(size(map), [nc, nb]) || numel(factor) ~= nc || ...
+        any(~isfinite(dead) | dead <= 0) || any(~isfinite(factor) | factor < 0) || ...
+        any(~isfinite(nonzeros(map))) || any(nonzeros(map) < 0) || ...
+        any(sum(map, 2) <= 0)
+    fail('Reduction', ...
+        'Require positive dead-time factors and one nonnegative map row for each channel.');
+end
+dilution = o.dilution_factor_ratio;
+if ~isscalar(dilution) || ~isfinite(dilution) || dilution <= 0
+    fail('Reduction', 'Require a positive campaign dilution ratio.');
+end
+operator = dilution*spdiags(factor, 0, nc, nc)*sparse(map)* ...
+    spdiags(dead, 0, nb, nb);
+a = operator*araw;
+floor_counts = c.variance.floor_counts;
+count_variance = @(mu) max(mu, floor_counts);
+if isfield(m, 'count_variance_counts2')
+    count_variance = m.count_variance_counts2;
+    if ~isa(count_variance, 'function_handle')
+        fail('Reduction', 'count_variance_counts2 must be a function handle.');
+    end
+end
+meta.covariance_function = @(x) export_covariance(operator, count_variance, ...
+    araw*x);
+meta.raw_kernel = araw;
+end
+
+function s = export_covariance(operator, count_variance, mu)
+% Channel covariance of the export, operator S operator' with S diagonal
+v = count_variance(max(mu(:), 0));
+if ~isnumeric(v) || ~isreal(v) || numel(v) ~= numel(mu) || ...
+        any(~isfinite(v(:)) | v(:) <= 0)
+    fail('Reduction', 'Require a positive finite count variance for every bin.');
+end
+s = full(operator*spdiags(v(:), 0, numel(v), numel(v))*operator');
+s = (s+s')/2;
+end
+
+function w = export_whitener(meta, x)
+% Inverse Cholesky factor of the export covariance at the latent solution
+s = meta.covariance_function(x);
+[factor, flag] = chol(s, 'lower');
+if flag ~= 0
+    fail('Covariance', 'The export covariance must be positive definite.');
+end
+w = factor\eye(size(s, 1));
+end
+
 function a = distribution_rows(o, g)
 if ~isfield(o, 'diameter_nm') || numel(o.diameter_nm) ~= numel(o.values)
     fail('Support', 'Require a diameter for every distribution row.');
@@ -317,7 +463,7 @@ end
 a = sparse((1:numel(d))', ids, 1, numel(d), g.Ne);
 end
 
-function r = variance_result(raw, cfg, opt, expected, kind)
+function r = variance_result(raw, cfg, opt, expected, kind, obs)
 if isfield(opt, 'distribution_covariance_cm6_inv')
     covariance = opt.distribution_covariance_cm6_inv;
     r = struct('n_scans', 1, 'variance_mean_cm6_inv', diag(covariance), ...
@@ -336,6 +482,32 @@ else
 end
 if ~isstruct(r) || ~isscalar(r) || ~isfield(r, 'n_scans') || r.n_scans ~= 1
     fail('Variance', 'Require a variance result for one scan.');
+end
+r = replacement_variance(r, opt, obs, kind);
+end
+
+function r = replacement_variance(r, opt, obs, kind)
+% Variance of efficiency-replaced channels, in the space of the values
+if ~strcmp(kind, 'gaussian') || ~isfield(obs, 'efficiency_replaced') || ...
+        isfield(opt, 'distribution_covariance_cm6_inv')
+    return
+end
+space = get_option(opt, 'variance_space', '');
+if strcmp(space, 'export')
+    if ~isfield(r, 'variance_mean_cm6_inv') || ...
+            numel(r.variance_mean_cm6_inv) ~= numel(obs.efficiency_factor)
+        fail('Variance', 'Require one export variance per observation row.');
+    end
+    % A diagonal variance transforms with the square of F (cm-6)
+    r.variance_mean_cm6_inv = r.variance_mean_cm6_inv(:).* ...
+        obs.efficiency_factor(:).^2;
+elseif strcmp(space, 'replacement')
+    if ~isequaln(efficiency_draw_key(get_option(opt, 'variance_draw', ...
+            struct())), efficiency_draw_key(obs.efficiency_draw))
+        fail('Efficiency', 'The variance was built for another efficiency draw.');
+    end
+else
+    fail('Variance', 'State variance_space as export or replacement.');
 end
 end
 
@@ -501,26 +673,30 @@ cap = max(window(2), min(cfg.report.d_cap_nm, g.nodes{1}(end)));
 statistic = @(x, mask) peak_statistics(x, g, window, cap, mass(:));
 v = statistic(f.latent_cm3_inv, true(g.Ne, 1));
 out.model_window_GM_nm = 10^v(2);
-out.above_top_fraction_1 = v(8);
-out.FN = tail_value();
-out.FM = tail_value();
+% Number fraction of the fitted populations above the window top, from...
+    % ...their parameters, so a grid that ends at the window top does not...
+    % ...hide it. The gridded share up to the grid top is kept beside it
+out.above_top_fraction_1 = sum(out.N_cm3_inv.*erfc((log(window(2))- ...
+    p(2, :))./(sqrt(2)*p(3, :)))/2)/sum(out.N_cm3_inv);
+out.above_top_grid_fraction_1 = v(8);
+out.FN = tail_value('not requested');
+out.FM = tail_value('not requested');
 tail_allowed = cfg.report.above_window && meta.tail_allowed_1 && ...
     cfg.report.d_cap_nm <= g.nodes{1}(end) && ...
     cfg.report.d_cap_nm > window(2);
 if tail_allowed
-    out.FN = tail_value(v(6));
-    if isfield(opt, 'mass_kg'), out.FM = tail_value(v(7)); end
+    out.FN = tail_value('no bound', v(6));
+    if isfield(opt, 'mass_kg'), out.FM = tail_value('no bound', v(7)); end
     if f.information_resolved_1
         % Pushing the parameter covariance to the cells, then through...
             % ...the fraction Jacobians
         state = f.latent_derivative*f.covariance*f.latent_derivative';
         [~, pushed] = INV.DELTA_PROP(f.latent_cm3_inv, ...
             (state+state')/2, statistic, true(g.Ne, 1));
-        out.FN.sd_1 = sqrt(max(0, pushed(6, 6)));
-        out.FN.interval_1 = v(6)+1.95996398454005*out.FN.sd_1*[-1, 1];
+        z = bound_quantile(cfg);
+        out.FN = with_bound(out.FN, sqrt(max(0, pushed(6, 6))), z);
         if isfield(opt, 'mass_kg')
-            out.FM.sd_1 = sqrt(max(0, pushed(7, 7)));
-            out.FM.interval_1 = v(7)+1.95996398454005*out.FM.sd_1*[-1, 1];
+            out.FM = with_bound(out.FM, sqrt(max(0, pushed(7, 7))), z);
         end
     end
 end
@@ -528,10 +704,38 @@ out.label = 'conditional on lognormal populations';
 out.fit_kind = c.kind;
 end
 
-function t = tail_value(value)
-if nargin == 0, value = NaN; end
-t = struct('value_1', value, 'sd_1', NaN, 'interval_1', [NaN, NaN], ...
+function t = tail_value(status, value)
+% Above-window fraction with its one-sided upper bound and the two-sided...
+    % ...normal interval kept as a labeled sensitivity
+if nargin < 2, value = NaN; end
+t = struct('value_1', value, 'sd_1', NaN, 'upper_1', NaN, ...
+    'status', status, 'interval_1', [NaN, NaN], ...
+    'interval_label', 'two-sided 95 percent normal interval, sensitivity only', ...
     'label', 'exploratory; conditional on population model');
+end
+
+function t = with_bound(t, sd, z)
+% One-sided upper bound at the configured level, as in MOMENTS. A bound at...
+    % ...or above one carries no information and is not reported
+t.sd_1 = sd;
+t.interval_1 = t.value_1+1.95996398454005*sd*[-1, 1];
+upper = t.value_1+z*sd;
+if upper >= 1
+    t.status = 'no bound';
+else
+    t.upper_1 = max(0, upper);
+    t.status = 'upper bound';
+end
+end
+
+function z = bound_quantile(cfg)
+% Normal quantile of the configured one-sided bound level (-)
+level = cfg.report.bound_level;
+if ~isnumeric(level) || ~isscalar(level) || ~isfinite(level) || ...
+        level <= 0.5 || level >= 1
+    fail('Config', 'Require a one-sided bound level between 0.5 and 1.');
+end
+z = sqrt(2)*erfinv(2*level-1);
 end
 
 function [gm, source] = observed_window_gm(o, raw, window)

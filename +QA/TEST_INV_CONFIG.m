@@ -29,9 +29,11 @@ names = {'example without a local file', 'dictionary coverage both ways', ...
     'legacy INV stage refusal', 'selector local overlay and explicit path', ...
     'grid rule and fixture exception', 'registry marker and strict completion', ...
     'impactor registry and SI range', 'array segment conversion', ...
+    'sample tube kind and description, empty split length', ...
     'inversion grid and report defaults', 'registry dictionary coverage', ...
     'provenance digests', 'invalid source types and campaign shape', ...
-    'dictionary defaults without extends'};
+    'dictionary defaults without extends', 'soot_fit mode sets as a list', ...
+    'retired key refused by name'};
 pass = false(size(names));
 for k = 1:numel(names)
     directory = fullfile(folder, sprintf('case_%02d', k));
@@ -77,7 +79,12 @@ switch index
         check_paths(paths, known);
         for k = 1:numel(rows)
             row = rows{k};
-            if ~contains(row.path, '[]')
+            % The example holds every active key and no retired one
+            retired = isfield(row, 'status') && strcmp(row.status, 'retired');
+            if retired
+                check(~has_path(raw, row.path) && isfield(row, 'replaced_by') && ...
+                    ~isfield(row, 'default') && strcmp(row.type, 'any'));
+            elseif ~contains(row.path, '[]')
                 check(has_path(raw, row.path));
             end
             check(isfield(row, 'citation') && ~isempty(row.citation));
@@ -220,9 +227,13 @@ switch index
             'sootMosaic:LOAD_MAIN_INV_CONFIG:Placeholder');
     case 14
         file = overlay(opts, struct('unexpected_key', 1));
+        % Isolating the assertion from ambient warnings, state restored after
+        warning_state = warning('on', 'sootMosaic:CONFIG_READ:UnknownKey');
         lastwarn('');
         load_config(file, data, campaign, opts);
         [~, id] = lastwarn;
+        warning(warning_state);
+        lastwarn('');
         check(strcmp(id, 'sootMosaic:CONFIG_READ:UnknownKey'));
         opts.Strict = true;
         fails(@() load_config(file, data, campaign, opts), ...
@@ -306,12 +317,38 @@ switch index
         near(tube.bore_mm, .005);
         near(tube.flow_lpm, 5e-6);
     case 23
+        values.penetration.tubes = {struct('id', 'synthetic', ...
+            'length_m', .35, 'bore_mm', 5, 'flow_lpm', .3, ...
+            'scan_kind', 'sweep', 'description', 'synthetic plumbing')};
+        reasons.penetration.tubes = 'Synthetic plumbing';
+        campaign = campaign_table(folder, values, reasons);
+        cfg = load_config(example, data, campaign, opts);
+        tube = cfg.si.penetration.tubes{1};
+        near(tube.length_m, .35);
+        near(tube.bore_mm, .005);
+        near(tube.flow_lpm, 5e-6);
+        check(strcmp(tube.scan_kind, 'sweep') && ...
+            strcmp(tube.description, 'synthetic plumbing'));
+        values.penetration.tubes{1}.scan_kind = 'other';
+        campaign = campaign_table(folder, values, reasons);
+        fails(@() load_config(example, data, campaign, opts), ...
+            'sootMosaic:LOAD_MAIN_INV_CONFIG:InvalidSource');
+        % An empty split length beside a tee length reads as empty
+        file = fullfile(opts.ConfigDirectory, 'empty_split.json');
+        fid = fopen(file, 'w');
+        fprintf(fid, ['{"extends": "main_inv_config.example.json", ' ...
+            '"dma_scan": {"split_length_cm": null}}']);
+        fclose(fid);
+        cfg = load_config(file, struct(), struct(), opts);
+        check(isempty(cfg.dma_scan.split_length_cm) && ...
+            cfg.dma_scan.tee_length_cm == 13);
+    case 24
         cfg = load_config(example, data, campaign, opts);
         check(strcmp(cfg.inversion.lambda_selection, 'evidence_marginal'));
         check(cfg.inversion.lambda_grid.n == 111);
         check(cfg.inversion.lambda_grid.min == 1e-8);
         check(strcmp(cfg.inversion.family_scope, 'instrument_mode'));
-        check(cfg.grid.points_per_decade == 32 && cfg.grid.grid2d_points_per_decade == 12);
+        check(cfg.grid.points_per_decade == 32 && cfg.grid.grid2d_points_per_decade == 24);
         check(cfg.grid.statistic_tol_sd == .25 && cfg.grid.sd_rel_tol == .1);
         check(cfg.report.d_cap_nm == 1400 && isempty(cfg.report.d_floor_nm));
         check(strcmp(cfg.variance.model, 'poisson_two_pass'));
@@ -321,7 +358,8 @@ switch index
         check(cfg.moments.withhold_structured_intervals);
         check(cfg.diagnostics.predictive_replicates >= 2000);
         check(isempty(cfg.cpc.unity_bound_max_deficit) && isempty(cfg.calibration.k_dm.uncertainty));
-    case 24
+        check(strcmp(cfg.calibration.k_dm.curve, 'santovac_dos'));
+    case 25
         rows = read_rows(fullfile(opts.RegistryDirectory, 'instruments.keys.json'));
         known = cellfun(@(r) r.path, rows, 'UniformOutput', false);
         paths = {};
@@ -331,7 +369,7 @@ switch index
         end
         check_paths(paths, known);
         check(all(ismember(known, paths)));
-    case 25
+    case 26
         cfg = load_config(example, data, campaign, opts);
         check(~isempty(cfg.registry_source.instruments.dictionary.file));
         if usejava('jvm')
@@ -340,7 +378,7 @@ switch index
             check(numel(cfg.registry_source.charging.files(1).sha256) == 64);
             check(numel(cfg.model_source.sha256) == 64);
         end
-    case 26
+    case 27
         data.scan.delay_s = 'invalid';
         fails(@() load_config(example, data, campaign, opts), ...
             'sootMosaic:LOAD_MAIN_INV_CONFIG:InvalidSource');
@@ -348,13 +386,116 @@ switch index
         campaign = [campaign; campaign];
         fails(@() load_config(example, struct(), campaign, opts), ...
             'sootMosaic:LOAD_MAIN_INV_CONFIG:InvalidCampaign');
-    case 27
+    case 28
         file = fullfile(opts.ConfigDirectory, 'minimal.json');
         write_json(file, struct('config_version', 1));
         cfg = load_config(file, data, campaign, opts);
         check(strcmp(cfg.mode, 'tandem'));
         check(isempty(cfg.calibration.k_dm.uncertainty));
+        check(isempty(cfg.calibration.k_dm.curve));
         check(cfg.report.d_cap_nm == 1400);
+    case 29
+        cfg = load_config(example, data, campaign, opts);
+        check(strcmp(cfg.cpc.efficiency_model, 'unity'));
+        sets = cfg.si.cpc.soot_fit.mode_sets;
+        check(numel(sets) == 2 && strcmp(sets{1}.detector_mode, '2nm') && ...
+            strcmp(sets{2}.detector_mode, '7nm'));
+        near(sets{1}.join_diameter_nm, 30e-9);
+        near(sets{1}.eq1_d1_nm, 5.747073e-9);
+        near(sets{2}.reference_seed_d50_nm, 7e-9);
+        check(sets{1}.eq1_b_1 == 1.529874 && sets{1}.diameter_scale_mode_1 == 0.511628);
+        near(cfg.si.cpc.operating_temperature_range_deg_c(:).', [283.15, 308.15]);
+        near(cfg.si.cpc.operating_pressure_range_kpa(:).', [75e3, 105e3]);
+        raw = jsondecode(fileread(example));
+        modes = raw.cpc.soot_fit.mode_sets;
+        missing = rmfield(modes, 'detector_mode');
+        file = overlay(opts, struct('cpc', struct('soot_fit', ...
+            struct('mode_sets', missing))));
+        try
+            load_config(file, data, campaign, opts);
+            error('sootMosaic:QA:InvConfigFailed', 'Expected a missing field.');
+        catch err
+            check(strcmp(err.identifier, ...
+                'sootMosaic:CONFIG_READ:MissingKey') && ...
+                contains(err.message, 'detector_mode'));
+        end
+        modes(2).detector_mode = modes(1).detector_mode;
+        file = overlay(opts, struct('cpc', struct('soot_fit', ...
+            struct('mode_sets', modes))));
+        fails(@() load_config(file, data, campaign, opts), ...
+            'sootMosaic:LOAD_MAIN_INV_CONFIG:DuplicateMode');
+        % Mode names cannot be object keys, which is why the sets are a list
+        file = fullfile(opts.ConfigDirectory, 'keyed.json');
+        fid = fopen(file, 'wb');
+        cleanup = onCleanup(@() fclose(fid));
+        fwrite(fid, ['{"extends":"main_inv_config.example.json","cpc":' ...
+            '{"soot_fit":{"2nm":{"detector_mode":"2nm"}}}}'], 'char');
+        clear cleanup
+        fails(@() load_config(file, data, campaign, opts), ...
+            'sootMosaic:CONFIG_READ:InvalidName');
+    case 30
+        % The retired share key is refused by name with the key that...
+            % ...replaces it, with or without Strict, an explicit null...
+            % ...included, and its value never reaches the new key
+        file = overlay(opts, struct('diagnostics', ...
+            struct('profile_departure_share_max', 0.05)));
+        for strict = [false, true]
+            opts.Strict = strict;
+            try
+                load_config(file, data, campaign, opts);
+                error('sootMosaic:QA:InvConfigFailed', 'Expected a refusal.');
+            catch err
+                check(strcmp(err.identifier, ...
+                    'sootMosaic:LOAD_MAIN_INV_CONFIG:RetiredKey') && ...
+                    contains(err.message, ...
+                    'diagnostics.profile_departure_tail_probability_max'));
+            end
+        end
+        file = fullfile(opts.ConfigDirectory, 'retired_null.json');
+        fid = fopen(file, 'wb');
+        cleanup = onCleanup(@() fclose(fid));
+        fwrite(fid, ['{"extends":"main_inv_config.example.json",' ...
+            '"diagnostics":{"profile_departure_share_max":null}}'], 'char');
+        clear cleanup
+        for strict = [false, true]
+            opts.Strict = strict;
+            fails(@() load_config(file, data, campaign, opts), ...
+                'sootMosaic:LOAD_MAIN_INV_CONFIG:RetiredKey');
+        end
+        opts.Strict = false;
+        % A configuration without the retired key resolves exactly as with...
+            % ...the retired row absent from the dictionary, digest included
+        with_row = load_config(example, data, campaign, opts);
+        text = fileread(dictionary);
+        lines = strsplit(text, newline);
+        keep = ~contains(lines, '"status":"retired"');
+        check(sum(~keep) == 1);
+        fid = fopen(dictionary, 'wb');
+        cleanup = onCleanup(@() fclose(fid));
+        fwrite(fid, strjoin(lines(keep), newline), 'char');
+        clear cleanup
+        without_row = load_config(example, data, campaign, opts);
+        check(strcmp(INV.RELEASE_GATE('configuration', ...
+            with_row).configuration_digest, INV.RELEASE_GATE( ...
+            'configuration', without_row).configuration_digest));
+        check(isequaln(rmfield(with_row, 'provenance'), ...
+            rmfield(without_row, 'provenance')));
+        % The new key is a probability, its default is 0.05
+        cfg = load_config(example, data, campaign, opts);
+        near(cfg.diagnostics.profile_departure_tail_probability_max, 0.05);
+        check(~isfield(cfg.diagnostics, 'profile_departure_share_max'));
+        cfg = load_config(overlay(opts, struct('diagnostics', ...
+            struct('profile_departure_tail_probability_max', 0.01))), ...
+            data, campaign, opts);
+        near(cfg.diagnostics.profile_departure_tail_probability_max, 0.01);
+        try
+            load_config(overlay(opts, struct('diagnostics', ...
+                struct('profile_departure_tail_probability_max', 1.5))), ...
+                data, campaign, opts);
+            error('sootMosaic:QA:InvConfigFailed', 'Expected a bound refusal.');
+        catch err
+            check(startsWith(err.identifier, 'sootMosaic:CONFIG_READ:'));
+        end
 end
 end
 

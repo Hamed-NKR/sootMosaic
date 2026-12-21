@@ -12,12 +12,20 @@
     "aac_dir": "",
     "database": "",
     "database_reader": "sqlite",
-    "csv_fallback_dir": ""
+    "csv_fallback_dir": "",
+    "record_ids": [],
+    "databases": [],
+    "exports_dir": "",
+    "campaign_manifest": "",
+    "campaign_ledger": "",
+    "campaign_schema": ""
   },
   "outputs": {
     "root": "",
     "source_id": "inv_effective_density",
-    "sha256_sidecar": true
+    "sha256_sidecar": true,
+    "validation_conditions": [],
+    "private_file": ""
   },
   "rng_seed": 1,
   "instruments": {
@@ -83,6 +91,8 @@
     "units": "",
     "weight": "",
     "timestamp": "",
+    "cpc_detector_mode": null,
+    "aerosol_material_class": null,
     "condition": "",
     "group": "",
     "mcc_on": [],
@@ -154,9 +164,52 @@
   "cpc": {
     "efficiency_model": "unity",
     "efficiency_file": "",
+    "efficiency_file_sha256": null,
     "unity_bound_min_diameter_nm": null,
     "unity_bound_max_deficit": null,
-    "unity_bound_citation": null
+    "unity_bound_citation": null,
+    "internal_equivalent_length_m": null,
+    "deficit_profile": "none",
+    "deficit_ramp_top_nm": 140,
+    "operating_temperature_range_deg_c": [
+      10,
+      35
+    ],
+    "operating_pressure_range_kpa": [
+      75,
+      105
+    ],
+    "soot_fit": {
+      "citation": "Weber et al. (2023), Eq. 1 fitted to the published measurements (Zenodo doi:10.5281/zenodo.8115927), water CPC, fresh flame soot, 700 hPa, to 51 nm, normalized to a unity plateau",
+      "material_condition": "low_organic_carbon_soot",
+      "join_tolerance_1": 0.01,
+      "mode_sets": [
+        {
+          "detector_mode": "2nm",
+          "eq1_b_1": 1.529874,
+          "eq1_d1_nm": 5.747073,
+          "eq1_d2_nm": 4.295811,
+          "reference_seed_d50_nm": 2.2,
+          "sibling_seed_d50_nm": 4.3,
+          "diameter_scale_min_1": 0.29,
+          "diameter_scale_mode_1": 0.511628,
+          "diameter_scale_max_1": 1.0,
+          "join_diameter_nm": 30
+        },
+        {
+          "detector_mode": "7nm",
+          "eq1_b_1": 1.529874,
+          "eq1_d1_nm": 5.747073,
+          "eq1_d2_nm": 4.295811,
+          "reference_seed_d50_nm": 7.0,
+          "sibling_seed_d50_nm": 4.3,
+          "diameter_scale_min_1": 1.4,
+          "diameter_scale_mode_1": 1.627907,
+          "diameter_scale_max_1": 2.54,
+          "join_diameter_nm": 75
+        }
+      ]
+    }
   },
   "scan_response": {
     "enabled": true,
@@ -172,9 +225,19 @@
     "sg_order": null,
     "counting_interval_s": null
   },
+  "dma_scan": {
+    "model": "laminar_lag_average",
+    "area_correction": false,
+    "prehistory": "mask",
+    "uncovered_response_max_1": 1e-08,
+    "split_length_cm": 29,
+    "tee_length_cm": 13,
+    "split_bore_cm": 0.483
+  },
   "calibration": {
     "k_dm": {
       "enabled": true,
+      "curve": "santovac_dos",
       "offset": 1.27,
       "coefficient": -3.598,
       "exponent": -0.8376,
@@ -197,7 +260,7 @@
     "support_threshold": 0.001,
     "resolution_rule": "converged",
     "points_per_decade": 32,
-    "grid2d_points_per_decade": 12,
+    "grid2d_points_per_decade": 24,
     "statistic_tol_sd": 0.25,
     "sd_rel_tol": 0.1,
     "extent_step_decades": 0.15,
@@ -272,7 +335,10 @@
     "route": "auto",
     "route_a_analysis": "peak_fit_raw_concentration",
     "mcc_off_charge_components": true,
-    "route_cross_check": true
+    "route_cross_check": true,
+    "route_b_software_efficiency_file": null,
+    "route_b_software_efficiency_file_sha256": null,
+    "dead_time_unit": "unknown"
   },
   "peak_fit": {
     "components": "latent_population",
@@ -371,7 +437,45 @@
       "penetration"
     ],
     "draws_min": 300,
-    "interval_mc_rel_tol": 0.05
+    "interval_mc_rel_tol": 0.05,
+    "kernel_term_ranges": [
+      {
+        "field": "dma_sheath_scale_1",
+        "level": "campaign",
+        "distribution": "uniform",
+        "parameters": [
+          0.98,
+          1.02
+        ]
+      },
+      {
+        "field": "dma_aerosol_scale_1",
+        "level": "campaign",
+        "distribution": "uniform",
+        "parameters": [
+          0.95,
+          1.05
+        ]
+      },
+      {
+        "field": "aac_width_scale_1",
+        "level": "campaign",
+        "distribution": "uniform",
+        "parameters": [
+          0.872,
+          1.174
+        ]
+      },
+      {
+        "field": "tau_s_s",
+        "level": "campaign",
+        "distribution": "uniform",
+        "parameters": [
+          0.233,
+          0.39
+        ]
+      }
+    ]
   },
   "diagnostics": {
     "lambda_width_max_decades": 0.5,
@@ -394,7 +498,102 @@
     "response_cosine_min": 0.5,
     "nuisance_share_max": 0.01,
     "bimodal_dip_sd": 2,
-    "bimodal_draw_share": 0.95
+    "bimodal_draw_share": 0.95,
+    "variant_difference_sd": 1,
+    "predictive_reference": "fixed_weight_reselect",
+    "agreement_level": 0.95,
+    "term_response_level": 0.99,
+    "profile_departure_sd": 1,
+    "profile_departure_tail_probability_max": 0.05,
+    "impactor_flow_range_lpm": [
+      0.6,
+      2.1
+    ]
+  },
+  "gate": {
+    "first_stage_draws": 200,
+    "confirmation_draws": 400,
+    "first_stage_pass_count": 180,
+    "combined_pass_count": 552,
+    "pooled_min": 0.9,
+    "pooled_max": 0.99,
+    "wilson_upper_min": 0.95,
+    "dependency_files": [],
+    "configuration_sections": [
+      "grid",
+      "inversion",
+      "variance",
+      "observation",
+      "peak_fit",
+      "moments",
+      "averaging",
+      "report",
+      "uncertainty",
+      "diagnostics",
+      "gas",
+      "geometry",
+      "op_range",
+      "transfer",
+      "charging",
+      "calibration",
+      "exclusion",
+      "nuisance",
+      "gate",
+      "checks",
+      "tandem",
+      "cpc",
+      "scan_response",
+      "dma_scan",
+      "penetration"
+    ]
+  },
+  "tandem": {
+    "row_group_bins": 5,
+    "row_block_bins": 1000,
+    "peak_curve": "lognormal",
+    "primary_variant": "indirect_2d",
+    "variants": [
+      "indirect_2d",
+      "direct_2d"
+    ],
+    "setpoint_shift_rel_sd": 0.5,
+    "sweep_gap_max_min": 30,
+    "expected_run_count": null,
+    "grid_check": true,
+    "grid_refine_max": 1,
+    "sensitivity_rows": [
+      "tau_s_upper",
+      "charge_models",
+      "impactor_cases",
+      "unweighted",
+      "prior_family"
+    ],
+    "ridge": {
+      "window_decades": 0.1667,
+      "edge_decades_min": 0.1667,
+      "comparison_dm_nm": []
+    },
+    "power_law": {
+      "reference_dm_nm": 300
+    },
+    "direct": {
+      "points_per_decade": 24,
+      "prior_families": [
+        "tk1",
+        "tk2"
+      ]
+    },
+    "paired": {
+      "replicates": 200
+    },
+    "route_b_gate": {
+      "null_level": 0.995,
+      "null_realizations": 2000,
+      "paired_replicates": 200
+    }
+  },
+  "run": {
+    "checkpoint": true
   },
   "exclusion": {
     "invalid_record": true,

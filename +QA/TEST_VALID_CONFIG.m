@@ -143,6 +143,9 @@ end
         check(isstruct(cfg.conditions) && isequal(size(cfg.conditions), [4 1]));
         check(isequal({cfg.conditions.id}, {'low_agglomeration', ...
             'high_agglomeration', 'moderate_collapse', 'extensive_collapse'}));
+        check(isequal({cfg.conditions.label}, {'Low agglomeration', ...
+            'High agglomeration', 'Moderate flocculation', ...
+            'Extreme flocculation'}));
         check(isequal(cfg.conditions(1).ld2_fractions, 1));
         check(isequal(cfg.conditions(2).ld2_fractions, [0.1 0.05]));
         check(isequal(size(cfg.conditions(3).ld2_fractions), [0 0]));

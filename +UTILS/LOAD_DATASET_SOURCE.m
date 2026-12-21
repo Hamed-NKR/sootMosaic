@@ -11,7 +11,10 @@ function [data, source, provenance] = LOAD_DATASET_SOURCE(source_cfg, opts)
 %         ...Download is a function accepting destination and url, with...
 %         ...websave as default. RegistryFile, RegistryDictionary,...
 %         ...LocalFile and DataRoot select registry inputs. Strict enables...
-%         ...strict dictionary checks. An empty LocalFile skips the overlay
+%         ...strict dictionary checks. An empty LocalFile skips the overlay;...
+%         ...without LocalFile the overlay is the file named by the...
+%         ...SOOTMOSAIC_SOURCES_LOCAL environment variable, else...
+%         ...sources.local.json beside the registry
 % ----------------------------------------------------------------------- %
 %
 % Outputs:
@@ -44,8 +47,11 @@ if isfield(source_cfg, 'source_id')
         fullfile(root, 'config', 'sources', 'sources.json'));
     dictionary = option(opts, 'RegistryDictionary', ...
         fullfile(root, 'config', 'sources', 'sources.keys.json'));
-    local_file = option(opts, 'LocalFile', ...
-        fullfile(fileparts(registry_file), 'sources.local.json'));
+    if isfield(opts, 'LocalFile')
+        local_file = opts.LocalFile;
+    else
+        local_file = local_overlay(registry_file);
+    end
     read_opts = struct('Strict', option(opts, 'Strict', false));
     [registry, provenance] = UTILS.CONFIG_READ( ...
         registry_file, dictionary, read_opts);
@@ -198,6 +204,17 @@ if as_struct
 else
     data = loaded.(source.variable);
     source.file = resolved;
+end
+end
+
+function file = local_overlay(registry_file)
+% Overlay file from SOOTMOSAIC_SOURCES_LOCAL, else sources.local.json
+file = getenv('SOOTMOSAIC_SOURCES_LOCAL');
+if isempty(file)
+    file = fullfile(fileparts(registry_file), 'sources.local.json');
+elseif ~isfile(file)
+    error('sootMosaic:LOAD_DATASET_SOURCE:MissingOverlay', ...
+        'SOOTMOSAIC_SOURCES_LOCAL names a file that does not exist.');
 end
 end
 
