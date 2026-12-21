@@ -67,9 +67,54 @@ record method provenance and impose no additional code notice obligation.
 
 ## Charge methods
 
-- `+INV/CHARGE_FRAC.m`: 3082 manual (2016, Eqs. B-2 and B-3,
-  Tables B-2 and B-3); Wiedensohler et al. (2012, Table A7);
+- `+INV/CHARGE_FRAC.m`: Wiedensohler (1988,
+  doi:10.1016/0021-8502(88)90278-9, Eqs. 1-2); 3082 manual (2016, Eqs. B-2
+  and B-3, Tables B-2 and B-3), after Knobel et al. (2013, conference
+  contribution cited by the manual); Wiedensohler et al. (2012, Table A7);
   Gopalakrishnan et al. (2013, Eq. 10, Table 2).
+- `+INV/CHARGE_FUCHS.m`: Fuchs (1963, doi:10.1007/BF01993343); Reischl et al.
+  (1996, doi:10.1016/0021-8502(96)00026-2), mean free path as printed by
+  Tigges, Jain and Schmid (2015, doi:10.1016/j.jaerosci.2015.05.010, Eqs. 2-7);
+  Tigges et al. (2015, doi:10.1016/j.jaerosci.2015.07.002, Table 2);
+  Zauner-Wieczorek et al. (2022, doi:10.5194/acp-22-12443-2022, Eq. 37);
+  Golub and Welsch (1969, doi:10.1090/S0025-5718-69-99647-1).
+- Estimated effect of trapping and of the mean free path in
+  `config/main_inv/DEFAULTS.md`, section 3: Hoppel and Frick (1986,
+  doi:10.1080/02786828608959073); Tamadate et al. (2020,
+  doi:10.1063/1.5144772, Eq. 20a); Lopez-Yglesias and Flagan (2013,
+  doi:10.1080/02786826.2013.783684) with MPSS-UQ, Niskanen et al. (2026,
+  doi:10.5194/gmd-19-10735-2026, https://github.com/mniskanen/MPSS-UQ, commit
+  `1249cc5d330de69475f639708cf05b79adc02b01`, GPL-3).
+- Estimated effect of the tube behind the charger, same section: Hoppel and
+  Frick (1990, doi:10.1080/02786829008959363); Nishida, Johnson and Olfert
+  (2025, doi:10.1080/02786826.2025.2461161). The ions along the tube come from
+  the function `calc` of downstream_charger_dynamics
+  (https://github.com/aslakwhiffen/downstream_charger_dynamics, commit
+  `a4e68967ed9e85872026f1d57d1905faab3cf125`, MIT License), run unchanged, and
+  the attachment coefficients from charge_fraction, named below. No code of
+  either is included.
+- Limits stated for soot and humidity, same section: Mamakos (2016,
+  doi:10.1080/02786826.2016.1153034); Hassim (2025, doctoral thesis,
+  doi:10.17863/CAM.120483).
+
+Check values in `+QA/TEST_INV_CHARGE.m` come from a modified copy of the
+function `fuchs_sub` in the Python inversion port
+(https://github.com/tsipkens/pydias, commit
+`9ad0a39f645f1ba17f3b401e5af1f5ccf0a95a49`, GNU General Public License,
+version 3). Changed for the check were the ion values, the physical constants,
+the mean free path (Eq. 7 of Tigges, Jain and Schmid 2015), the range of
+charges, the radial steps and the integral, and the balance of both ions was
+added. No code of it is included.
+
+Two further published programs were compared with the calculation for one to
+six charges from 25 to 1650 nm. The fractions of charge_fraction
+(https://github.com/aslakwhiffen/charge_fraction, commit
+`d3ad99b9ca88c1426ee8754303ec81816ec1892c`, MIT License), run unchanged, agree
+within 0.5 percent. The coefficient formulas of aerosolChargingFoam (Woo et al.
+2022, doi:10.1016/j.cpc.2022.108399, archive doi:10.17632/4pf4n2vg9f.1,
+https://git.code.sf.net/p/openaerosol/code, commit
+`fa7af211b0b5edfccc9862c162815083e702e107`, GPL-3) agree within 0.1 percent. No
+code of either is included.
 
 ## Progress bar
 

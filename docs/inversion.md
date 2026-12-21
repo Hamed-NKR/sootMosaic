@@ -121,8 +121,20 @@ space. `covariance_space` (`INV.MOMENTS`) and `variance_space`
 `replacement`, which needs the matching `covariance_draw` or `variance_draw`.
 An unstated space stops the run. The export-space fit reads `values`.
 
-Select charge models with `opts.Model` in `INV.CHARGE_FRAC` calls.
-Published charge-model coefficients are in `config/instruments/charging.json`.
+Select charge models with `opts.Model` in `INV.CHARGE_FRAC` calls and with
+`charging.model` in a configuration. Their published coefficients are in
+`config/instruments/charging.json`.
+
+| Model | Charge fractions |
+| --- | --- |
+| `soft_xray_3082_tableB3` (default) | Soft x-ray polynomials to 1000 nm and two charges, large-particle formula otherwise |
+| `soft_xray_fuchs` | Soft x-ray, every size and charge from one limiting-sphere calculation (`INV.CHARGE_FUCHS`) at the recorded gas state |
+| `kr85_wiedensohler` | Radioactive-source polynomials, large-particle formula otherwise |
+| `gopalakrishnan_2013` | Regression for spheres, up to two charges and 1000 nm |
+
+Constants, assumptions, the estimated effect of trapping and the acceptance
+limits of the calculation, met and not met, are in
+`config/main_inv/DEFAULTS.md`, section 3.
 
 ## Processing sequence
 
@@ -614,6 +626,7 @@ Each file is under `+INV/`. Function help gives the arguments and units.
 | `PENETRATION.m` | Tube and classifier penetration |
 | `CPC_EFF.m` | Counting efficiency |
 | `CHARGE_FRAC.m` | Bipolar charge fractions and adaptive charge tails |
+| `CHARGE_FUCHS.m` | Limiting-sphere charge distribution at every size and charge |
 
 ### Grids and forward response
 

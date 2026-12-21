@@ -72,6 +72,176 @@ coefficients (Wiedensohler et al. 2012, Appendix A5). Above 1000 nm, the
 upper limit of those coefficients, every charge state takes the Gunn form of
 the same appendix.
 
+The model `soft_xray_fuchs` calculates every charge state at every diameter
+with one expression, so it has no step at 1000 nm and no change of method above
+two charges. It solves the limiting-sphere model of Fuchs (1963) with the two
+ions of Tigges et al. (2015, J. Aerosol Sci. 90) at the recorded temperature
+and pressure. Select it with `charging.model`. The default stays the table of
+the instrument manual, which the calculation is checked against.
+
+| Constant of `INV.CHARGE_FUCHS` | Value | Source |
+| --- | --- | --- |
+| Positive ion | 1.34 cm2/(V s), 204 u | Tigges et al. (2015, J. Aerosol Sci. 90, Table 2, p. 82) |
+| Negative ion | 1.40 cm2/(V s), 177 u | Same table |
+| State of the mobilities | 298.15 K, 101325 Pa | Project assumption, the paper prints no state. At 298.15 K a polynomial fitted to the calculation lies within 0.6 percent rms of their Table 3, at 293.15 K within 3.4 |
+| Change with the gas state | Proportional to temperature over pressure | Project assumption, constant mobility at constant gas density |
+| Gas state of the charger | Recorded state of the mobility classifier | Project assumption, the charger has no record of its own |
+| Ion concentrations | Equal | Project assumption, common for strong ionization and to be checked case by case (Gopalakrishnan et al. 2013, Eqs. 2a-2b) |
+| Ion energy at the limiting sphere | 3/2 kT | Fuchs (1963) |
+| Ion mean free path | Eq. 7 | Reischl et al. (1996), printed by Tigges et al. (2015, J. Aerosol Sci. 88) |
+| Particle | Conducting sphere with its image potential | Fuchs (1963) |
+| Number of states | 6.5 standard deviations and five states beyond the mean | Doubling it changes no fraction by more than 1e-6 |
+
+A pressure of 95000 in place of 101325 Pa changes one to three charges by up
+to 1 percent from 400 nm up, two charges by -2.2 and three by -4.8 percent at
+100 nm, and five charges by -3.8 percent at 400 nm.
+
+Trapping. Ions that collide with a gas molecule close to an oppositely charged
+particle can be trapped by it (Hoppel and Frick 1986). The calculation leaves
+this out. The papers behind the ion values name the correction of Hoppel and
+Frick and do not say how it entered. A calculation without trapping returns
+their printed polynomials within 0.6 percent rms.
+
+The table gives the change of the positive fractions when the gain of the
+attachment by trapping (Hoppel and Frick 1986, Eqs. 31-39) is put on this
+calculation. The trapping distance follows from the recombination coefficient of
+the ions, here 1.4e-6 and 1.6e-6 cm3/s, the two values these authors use. The
+two values illustrate the size of the effect and are no bounds.
+
+| Diameter (nm) | One charge (percent) | Two charges | Three charges | Four charges |
+| --- | --- | --- | --- | --- |
+| 20 | -16.4 to -11.1 | -20.1 to -10.0 | | |
+| 25 | -11.9 to -7.9 | -16.4 to -8.3 | | |
+| 30 | -8.9 to -4.6 | -13.9 to -6.9 | | |
+| 40 | -5.2 to -1.3 | -10.5 to -3.4 | | |
+| 60 | -0.8 to 0.0 | -4.7 to -0.6 | -8.6 to -2.2 | |
+| 80 | 0.0 to 0.1 | -1.3 to 0.0 | -3.5 to -0.5 | |
+| 100 | 0.0 | 0.0 | -0.7 to 0.0 | -2.7 to -1.1 |
+| 120 | 0.0 | 0.0 | 0.0 | -0.5 to 0.0 |
+
+Empty cells have fractions below 1e-5. At 140, 160, 200, 300, 600, 1200 and
+2000 nm no fraction above 1e-5 changes by 0.01 percent or more at these two
+coefficients, up to seventeen charges.
+
+Eq. 31 is printed with the factor 4 for the collision area of two ions. The
+table uses pi, as Tamadate et al. (2020, Eq. 20a) print the same expression.
+With pi the scheme returns a trapping distance of 15.6 nm for the example of
+Hoppel and Frick (1986, p. 9), who give 16.2 nm, and with 4 it returns 9.8 nm.
+
+A second evaluation of the same equations was written separately. Both are shown
+for 1.6e-6 cm3/s, in percent, for one to four charges.
+
+| Diameter (nm) | Evaluation of the table | Second evaluation |
+| --- | --- | --- |
+| 25 | -11.9, -16.4 | -10.0, -13.5 |
+| 40 | -5.2, -10.5 | -3.6, -8.4 |
+| 60 | -0.8, -4.7, -8.6 | -0.1, -3.2, -10.7 |
+| 80 | 0.1, -1.3, -3.5 | 0.2, -0.7, -2.0 |
+| 100 | 0.0, 0.0, -0.7, -2.7 | 0.0, 0.0, -0.3, 1.0 |
+| 120 | 0.0, 0.0, 0.0, -0.5 | 0.0, 0.0, 0.0, 0.0 |
+
+They differ by up to 4 points and for four charges at 100 nm also in sign. This
+difference is not explained. The energy loss of the ion is an input that both
+derive from the coefficient, 0.61 kT here and 0.66 kT in the second. At the same
+loss of 0.5 kT, which neither coefficient gives, four charges at 100 nm change
+by -6.6 and -3.9 percent. The table is therefore an example and no range of
+uncertainty.
+
+The model of Lopez-Yglesias and Flagan (2013), run with the package MPSS-UQ
+(Niskanen et al. 2026) and the energy of an elastic collision, shows no effect
+of trapping from 20 to 2000 nm for these ions.
+
+Mean free path. The literature defines the path of an ion in three ways that
+differ by up to a factor of 2.8 for the same mobility. Eq. 7 of Tigges et al.
+(2015, J. Aerosol Sci. 88) is the one that returns the printed soft x-ray
+polynomials (0.2 to 0.6 percent rms). The longer path of Hoppel and Frick (1986,
+Eq. 20) misses them by 6 to 9 percent rms and would change two charges by 2.5
+percent at 100 nm and one charge by at most 0.6 percent from 100 nm up. The ion
+values and the definition belong together.
+
+Published calculations differ by more than that. With the radioactive-source
+ions the calculation lies above the directly calculated values of Wiedensohler
+(1988, Table 2) by 6.7 percent for two positive charges at 100 nm, 3.5 at
+200 nm and below 2 from 300 nm, and by at most 1.3 percent for one charge from
+100 nm. At 293.15 K and with 0.8 of the image force of a conductor the
+calculation returns their table within 0.6 percent from 50 to 1000 nm, so the
+difference can come from the surface assumed for the particles.
+
+Ions behind the charger. Ions leave the charger with the particles and change
+their charges in the tube up to the classifier (Hoppel and Frick 1990, Nishida
+et al. 2025). The calculation holds for the steady state and leaves this out.
+The table is an example and no correction. It gives the change of the positive
+fractions when a tube of 33 cm behind an outlet of 5 cm is 15 cm shorter or
+longer, at 0.3 L/min in a bore of 4.6 mm. The flow is parabolic, and the ions
+are lost by diffusion to the wall, by their own field and by recombination
+(Hoppel and Frick 1990, Eqs. 16-19). The uptake of ions by the particles is left
+out. The exit holds 9e6 ions per cm3 of each sign, the value of the radioactive
+charger of Nishida et al. (2025). Ion masses other than those of the fitted pair
+follow from the mobility (Niskanen et al. 2026, Eq. 9).
+
+The ions that leave a given charger are not measured, so the table has three
+pairs. These are 1.30 and 1.80 cm2/(V s) from Hoppel and Frick (1990), 1.35 and
+1.60, and the pair 1.34 and 1.40 of this model.
+
+| Ions at the exit | Diameter (nm) | Shorter tube, one, two and five charges (percent) | Longer tube |
+| --- | --- | --- | --- |
+| 1.30 and 1.80 | 25 | -4.0, -9.1 | 1.7, 4.0 |
+| | 100 | -5.3, -10.0 | 2.2, 4.4 |
+| | 400 | -6.6, -11.5, -24.4 | 2.6, 4.9, 12.3 |
+| | 900 | -8.4, -13.1, -25.7 | 3.0, 5.4, 12.7 |
+| | 1650 | -11.0, -15.6, -27.7 | 3.7, 6.0, 13.3 |
+| 1.35 and 1.60 | 100 | -2.7, -5.4 | 1.2, 2.4 |
+| | 900 | -3.8, -6.5, -14.2 | 1.5, 2.8, 6.7 |
+| | 1650 | -4.6, -7.3, -14.9 | 1.7, 3.0, 6.9 |
+| 1.34 and 1.40 | 100 | -0.7, -1.4 | 0.3, 0.7 |
+| | 900 | -0.8, -1.6, -3.8 | 0.4, 0.7, 1.8 |
+| | 1650 | -0.9, -1.7, -3.9 | 0.4, 0.8, 1.8 |
+
+Five charges have fractions below 1e-5 at 25 and 100 nm.
+
+Behind the tube of 33 cm the pair 1.30 and 1.80 gives one to three charges
+within 3 percent of this model at 100, 400, 900 and 1650 nm. The fitted ion
+values may therefore hold the effect of the tube in the spectrometers of the
+fit. This is a possibility and no measured property, and that tube is not
+described.
+An own estimate needs the length, bore and flow of the line, the plumbing
+between charger and column and the ions at the exit.
+
+Published results on this effect disagree. At 239 nm behind 33 cm, Nishida et
+al. (2025) measured a mean charge near -0.27, read from their figure. The
+calculation of the table gives -0.18 for that case and their one-dimensional
+model -0.51. Tigges, Jain and Schmid (2015) calculated changes below 2 percent
+over 25 cm.
+
+Particles other than spheres take the sphere of their mobility diameter. The ion
+values were fitted between 20 and 400 nm, and their authors could not verify
+them outside this range. Behind a 3088 soft x-ray charger, soot from 70 to
+309 nm had ratios of two charges to one that are 19 to 26 percent above this
+calculation, and ratios of three to one that are 52 to 96 percent above it
+(Mamakos 2016, Table 2). For soot above 309 nm behind this charger no measured
+fractions were found.
+
+The mobility of the ions also changes with humidity, which the calculation does
+not take. For a krypton-85 charger the fitted mobility ratio rose from 0.843 at
+6.5 percent relative humidity to 0.898 at 80.7 percent (Hassim 2025, Table 3.1).
+In the large-particle formula this raises the ratio of two charges to one by
+6.5 percent. No such series was found for the 3088 charger.
+
+Acceptance limits. `QA.TEST_INV_CHARGE` returns them as its second output, with
+every miss.
+
+| Limit at 298.15 K | Result |
+| --- | --- |
+| Soft x-ray polynomials, 20 to 1000 nm, up to two charges, 5 percent | Not met for one charge at 40 nm (5.2 and 5.7 percent) and 50 nm (negative, 5.2) and for two charges at 20 nm (11.6 and 13.5) |
+| Large-particle formula, 900 to 4000 nm, 3 percent up to five charges | Met |
+| The same, 10 percent for every further carried charge | Not met for ten negative charges at 1000 nm (11.0) and thirteen at 1650 nm (10.5) |
+| Change from 990 to 1010 nm below 0.1 percent | Not met, since fractions change with size (up to 8.2 percent, the formula up to 8.4). There is no step, the departure from the trend is below 0.001 percent |
+
+A refit of the same polynomial form to the calculation shows the same
+departures from it as the printed polynomials. That points to their fit as the
+origin. The paper does not print the values behind the fit, so this is an
+inference.
+
 ## 4. Transfer, penetration and counting efficiency
 
 The AAC transfer function uses balanced flows (Johnson et al. 2018), the

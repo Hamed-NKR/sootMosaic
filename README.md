@@ -172,6 +172,11 @@ control condition mappings, fits, reference relations, and exports.
 The [inversion guide](docs/inversion.md) covers configuration, call order,
 and the function reference for `+INV`.
 
+Charge fractions behind the neutralizer come from published tables or from one
+calculation for every size and charge (`INV.CHARGE_FUCHS`, after Fuchs 1963 and
+Tigges et al. 2015). The guide lists the
+[charge models](docs/inversion.md#counting-efficiency-and-charge).
+
 ## Soot as a mosaic
 
 In a flame, primary particles can have nearly uniform size within an aggregate,
