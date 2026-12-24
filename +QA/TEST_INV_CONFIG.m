@@ -489,9 +489,10 @@ switch index
         fwrite(fid, strjoin(lines(keep), newline), 'char');
         clear cleanup
         without_row = load_config(example, data, campaign, opts);
-        check(strcmp(INV.RELEASE_GATE('configuration', ...
-            with_row).configuration_digest, INV.RELEASE_GATE( ...
-            'configuration', without_row).configuration_digest));
+        with_gate = INV.RELEASE_GATE('configuration', with_row);
+        without_gate = INV.RELEASE_GATE('configuration', without_row);
+        check(strcmp(with_gate.configuration_digest, ...
+            without_gate.configuration_digest));
         check(isequaln(rmfield(with_row, 'provenance'), ...
             rmfield(without_row, 'provenance')));
         % The new key is a probability, its default is 0.05

@@ -566,6 +566,7 @@ records, retaining every successful read and every failed row.
 | `no_counts` | Smooth curve only. The record holds no count at all, and the setpoint takes its other scans |
 | `no_usable_counts`, `scan_failed` | Smooth curve only. The record has counts, but none on a second with a covered voltage history, or the scan stopped with the error in `notes`. The setpoint has no size |
 | `bracket_failed` | Smooth curve only. The bracket check or reading failed. The observation and any size remain, with the reason in `notes` |
+| `record_incomplete` | Smooth curve only. The campaign table calls the record incomplete. The scan keeps its counts and counts as an empty record, so the setpoint takes its other scans as one of few counts. It is no failure |
 
 The pass ignores the AAC transfer function, the slope of the size
 distribution across the setpoint, the impactor and the scan mixing beyond
@@ -782,3 +783,257 @@ Each file is under `+INV/`. Function help gives the arguments and units.
 
 Measurement methods are cited in the [README references](../README.md#references),
 including references 13 through 16.
+
+## Total mass concentration
+
+`main_total_mass(config_path, aerodynamic, options)` computes mass from
+the full tandem curves and direct number scans. A call without an output
+saves `total_mass.mat` under `outputs.root` and displays both condition
+totals. A call with an output returns the same result structure. Mass
+concentrations use ug/m3 and particle means use kg.
+
+`config_path` names a procedure configuration. The fields below supply
+the recorded inputs.
+
+| Field | Contents |
+| --- | --- |
+| `campaigns.table` and `inputs.campaign_manifest`, `inputs.campaign_ledger`, `inputs.campaign_schema` | Campaign scan identities and recorded settings |
+| `inputs.databases` | Tandem instrument databases |
+| `total_mass.tandem_inventory` | Expected scan identities |
+| `total_mass.aerodynamic` | Entries with `condition_id`, `file` and `expected_scans` |
+| `total_mass.mobility` | Direct mobility run specifications |
+| `total_mass.uncertainty` | Uncertainty options, empty by default |
+
+The optional `aerodynamic` argument supplies the direct AAC entries.
+`options.Sweeps` supplies resolved sweeps in the peak driver contract.
+`options.PeakResult` accepts a peak result computed with `Mass` true.
+`options.Uncertainty` supplies the uncertainty options for the aerodynamic
+totals. The peak stage writes full-curve means, conditional medians,
+calibration sensitivities and tail comparisons to `inv_peak_mass.mat`.
+Each conditional median is taken again from the saved curve. A row without a
+curve keeps its saved median. `median_source` in `scans` says `curve` or
+`saved`, and `n_saved_medians` counts the finite medians kept as saved.
+
+Every scan has a mass row. A failed scan retains its identity and fixed
+reason beside the healthy scan results. A scan without a complete record
+takes its means from its export, flagged `export_route`, where the
+procedure names `inputs.exports_dir`. `total_mass.export_efficiency`
+selects its counter efficiency, `replaced` (default) for `CPC_EFF` where
+the software efficiency array is named, `printed` for the array of the
+instrument software, see DEFAULTS.md section 19. A repeat without a mean stays listed
+and its setpoint takes the mean of the repeats that have one, counted in
+`n_repeats` beside `n_missing`. Under `mean_mass` a setpoint without any mean
+leaves the condition total open. `size_power_law` takes the sizes and widths
+of the setpoints instead. A direct scan of the selected day without a readable
+spectrum leaves the total open under either relation. Configuration
+and calculation errors stop with their messages. An unreadable AAC block
+retains its recorded scan index and the diameters and densities without the
+instrument correction that could be parsed. Without a column header there are
+none. It does not enter the total. A malformed row retains the raw rows,
+the bad row index and every later measured row in the same block. Returned
+and saved totals carry `bad_rows` and `row_indices`. A missing diameter or
+value occupies its recorded row with NaN.
+A missing, zero or noninteger AAC index carries `invalid_scan_index`.
+Readable rows remain beside `scan_index_text` in returned and saved totals.
+Export results carry numerical results,
+identities and fixed reasons without configurations or input locations.
+
+The full conditional curve enters the particle mean with 1/K at each
+mobility size. Repeats are averaged arithmetically in mass. An equal-weight
+line fits ln(mean mass/kg) against ln(da/100 nm) over every setpoint.
+Every direct scan is integrated on its own diameter grid. The total is
+the arithmetic mean of those integrals. The union grid preserves each
+scan's quadrature weights.
+
+The low total uses four direct scans from 8 February 2025 and dilution 20.
+The high total uses four from 6 February 2025 and dilution 4. Tandem totals
+use July and August 2024 and February 2025 from 6 February onward.
+Other dates remain in the result with membership flags. Expected setpoint
+counts are 51 low and 45 high. Flags, instrument ranges and peaks above
+the scan do not remove measured values.
+Membership uses each scan's recorded day. A missing day retains the scan
+with `record_day_unresolved` and leaves the relation incomplete. Each
+repeat mean reports `n_repeats` and `n_missing_days`.
+A repeat mean spanning eligible dates has `day_resolved_1` false. Its
+nominal mean remains available and its day covariance remains unknown.
+
+The quadratic relation, weaker and stronger smoothing, free curve ends
+and a mean restricted to the scan top give sensitivity comparisons.
+The nominal mean includes all curve cells. `above_top_mass_share`
+reports its mass fraction above the recorded top.
+
+### Uncertainty
+
+`FitCovariance` accepts `independent`, `sweep`, `day` or a supplied
+symmetric positive semidefinite 2 by 2 parameter covariance. No choice is
+selected by default. Day clusters combine scores from every sweep on a
+day. A cluster covariance needs at least two clusters. Empty, blank or
+missing labels inside a supplied day list give `record_day_unresolved`
+and leave day covariance unknown. They do not form a cluster.
+
+`FormScale` and `TailScale` multiply the form shift and largest absolute
+tail shift. Alternatively, `FormDistribution` and `TailDistribution`
+accept `rectangular`, `two_point` or `interval_uniform`.
+`CorrelationModel` accepts `independent`, `form_tail_shared` or
+`form_tail_opposed`. A supplied `PartCorrelation` replaces that model
+with a 4 by 4 correlation matrix in fit, form, calibration, tail order.
+No discrepancy law, scale or correlation model is selected by default.
+
+Direct-scan integrals supply the Type A number contribution
+`u_number_ugm3 = std(scan_mass_ugm3)/sqrt(n)`, with n - 1 degrees of
+freedom, following JCGM 100 (2008), section 4.2. This calculation assumes
+independent repeated direct scans and independence from the tandem
+relation budget. One scan leaves this contribution unknown. Direct
+`INV.MASS` calls supply `NumberStandardUncertainty` in ug/m3.
+A complete uncertainty requires the number, fit, form, calibration and
+tail parts and their specified correlation model. Uncovered count
+histories leave the total uncertainty unavailable.
+
+A supplied calibration parameter covariance retains all three shared
+coordinates. Linear propagation maps its symmetric square root through
+the nominal curve Jacobian, then through repeat means, relation fits and
+mass integrals. The relative sensitivity doubles outside the calibrated
+range. Mobility refit derivatives use central differences of the local
+exponential sensitivity model. Marginal diameter uncertainties remain
+available as diagnostics.
+
+`combination_options` reports every named conditional case for the
+independent, sweep, day and supplied fit covariances. An unavailable
+covariance leaves its cases unknown. `mass_ugm3` always retains the
+nominal integral. An asymmetric discrepancy law shifts
+`reported_mass_ugm3` and reports `mean_shift_ugm3`.
+The [default settings](../config/main_inv/DEFAULTS.md#19-total-mass-concentration)
+give the formulas and citations.
+
+### Mobility runs
+
+Each raw run names `key`, `condition_id`, local `day`, `record_ids`,
+`sweep_keys` and `dilution`. Optional `database` overrides
+`inputs.database`. Optional `expected_scans` counts missing record slots.
+With empty `record_ids`, `export_file` supplies starts through
+`READ_SMPS`. Exact database timestamp matching uses `campaigns.time_zone`.
+Missing and ambiguous matches retain flagged rows.
+Database indexing retains failed records individually. Healthy records
+remain available for timestamp matching when another record fails.
+
+The inverse relation is ln(dm/nm) = a + q ln(da/100 nm), fitted to arithmetic
+repeat means of the full-curve conditional number medians in `sweep_keys`.
+A repeat without a median stays in `selection` with `in_fit_1` false and the
+flag `median_unavailable`, and is counted in `n_missing`. The day of its
+setpoint comes from the repeats that have a median.
+`OBSERVATION`, `GRID_RULE` and `PEAK_FIT` reduce each raw scan.
+The campaign and direct mobility routes share `prepare_scan`. It reads
+the impactor nozzle from the device record, uses aerosol flow for missing
+impactor flow and supplies the missing gas, excess-flow and neutralizer
+state from the same record. Recorded state values remain in place.
+Counts and timestamps stay in the scan and leave its configuration values.
+With a raw database scan, `[obs, cfg] = INV.OBSERVATION(scan, config_path)`
+returns the prepared direct mobility observation and its resolved settings.
+Dilution enters the observation once. Every full fitted distribution
+enters the mass integral. All scan slots remain in the output. Each
+record's local date controls membership in the run mean. July and August
+2024 and February 2025 from 6 February onward are eligible. Other dates
+carry `outside_total_days`, counts and original bin indices. The inverse
+law applies the same rule to each recorded scan day before repeat means
+and fitting. Observations carry `recorded_day` from the reader timestamp
+into the tandem mass rows. A supplied mass row uses `recorded_day` too.
+A missing record day prevents admission to the inverse fit. A sweep label
+does not supply a missing record day. The relation's `selection` retains
+every named record and membership.
+
+`counts` and `record_bins` retain the complete measured count array.
+`used_counts` and `used_record_bins` identify the fitted bins.
+`uncovered_counts` and `uncovered_record_bins` retain the omitted history.
+An invalid record flag retains the parsed counts and its fixed reason.
+The campaign route retains readable counts in the observation when a
+record fails. Its tandem mass row keeps `counts`, `record_bins` and
+`record_counts` without assigning a mass to an unusable observation.
+A record the campaign table calls incomplete keeps its readable counts
+with `record_incomplete` and is not counted as a failed scan. Where its
+export is used instead, the mass row holds the export alone, without the
+counts of the record.
+Provisional dead time or uncovered bins prevent uncertainty completion.
+
+An optional `uncertainty` structure on each run supplies `FitCovariance`
+and the discrepancy options above. `FormShiftUgM3` supplies the signed
+change from a specified alternative inverse relation. `TailShiftUgM3`
+supplies signed changes from specified alternative tail calculations.
+Both use ug/m3 and remain unknown when absent. These comparisons describe
+the run mean. The raw run uses the scatter of its scan integrals for its
+number contribution and propagates shared relation and calibration
+sensitivities after averaging. Central differences repeat support selection,
+the count fit and mass quadrature for each inverse-law coefficient and
+each shared calibration component. Two step sizes give a numerical
+sensitivity check. The linear budget follows JCGM 100 (2008), section 5.
+
+Optional `propagation_draws` on a raw run supplies joint input draws for
+JCGM 101 (2008), sections 6 and 7. Each row contains a, q and one
+standardized coordinate per calibration component, in the order of
+`calibration_sensitivity_ugm3`. These coordinates have unit variance under
+the assigned input law. With a parameter covariance, each draw evaluates
+the calibration curve at the nominal parameter vector plus its symmetric
+covariance square root times the drawn coordinates. The mass multiplier
+is the nominal factor divided by that drawn factor. The same drawn
+coordinates apply at every diameter. Outside the calibrated range the shift
+of the parameter vector is doubled, as in the linear sensitivity.
+With component or configured relative uncertainty, the drawn factor is
+the nominal factor times one plus the standardized component sum.
+Nonpositive or nonfinite drawn factors are refused. Every draw repeats
+support selection, the count fit and the integral. The same draw row is
+shared across records before their masses
+are averaged. No input probability law is inferred from a covariance.
+`propagation.linear` retains the linear budget and
+`propagation.monte_carlo` retains the sampled mean and joint relation and
+calibration uncertainty. Three optional final columns supply joint draws
+of number, form and tail mass displacements in ug/m3 for the run mean.
+With these columns the sampled result includes `u_total_ugm3`. Without
+them it reports only relation and calibration uncertainty. When draws
+are supplied, the unselected total remains NaN and both
+results stay available. Missing input laws, numerical sensitivity checks
+or measurement coverage prevent a complete uncertainty budget.
+
+Each `options.Mobility` entry supplies a reduced `grid`,
+`states_cm3_inv`, `dilution`, `day`, `condition_id`, `resolution`,
+`window_nm` and `relation`. The relation has form `mobility_inverse`,
+`a`, `q`, `temperature_k`, `pressure_pa` and `calibrated_1` false.
+Optional `relation.covariance` describes a and q and requires
+`covariance_includes_calibration_1` false. Optional `covariance_cm6`
+describes the reduced number state before dilution. A supplied
+`uncertainty.NumberStandardUncertainty` instead describes the final
+diluted mass integral. Missing parts leave the budget incomplete.
+
+### Direct mass calls
+
+For a conditional particle mean use
+`INV.MASS(grid, curve, relation, cfg, options)` with relation form
+`conditional`, `da_nm`, `temperature_k`, `pressure_pa` and
+`calibrated_1` false. Supply `options.resolution` as [AAC, DMA].
+
+For an aerodynamic total, relation form `setpoint_mean` takes `points`
+with `da_nm`, `mean_mass_kg`, `calibration_sensitivity_kg`,
+`alternative_mass_kg`, `sweep` and, for day covariance, `day`.
+All sensitivities use the same shared calibration columns.
+
+`InputForm` accepts `dN_dlog10d` or `bin_number` for fixed particle
+relations. The state covariance follows the same representation.
+`Lognormal` with `N_cm3`, `dg_nm` and `gsd` adds a closed-form
+comparison for a calibrated power law or disabled calibration.
+`INV.HATCH_CHOATE` supplies that lognormal moment. A size-dependent
+calibration stays inside the integral.
+
+`INV.MASS_FIT(x, y, sweep, day, choice)` fits logarithmic coordinates
+with independent, sweep, day or supplied covariance.
+`INV.MASS_UNCERTAINTY(result, options)` combines the mass uncertainty
+terms under the supplied laws. Both functions serve `MASS` and the
+raw mobility calculations in `main_total_mass`.
+
+`INV.DIAGNOSE('data_failure', input)` takes `error`, `stage` and
+`scan_key`. The shared `failure_detail` function retains known data
+failures with fixed reasons and rethrows other errors. The returned
+diagnostic omits the caught message.
+
+`QA.TEST_INV_TOTAL_MASS`, `QA.TEST_INV_TOTAL_MASS_INPUTS` and the mass
+driver case of `QA.TEST_INV_TANDEM` check the arithmetic, uncertainty
+combinations, scan retention and driver paths using synthetic inputs.
+The raw mobility case checks recorded impactor inputs, unchanged counts,
+campaign observation equality and a finite mass through the driver.

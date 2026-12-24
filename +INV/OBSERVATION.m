@@ -1,10 +1,16 @@
-function obs = OBSERVATION(scan, cfg, correction, draw)
+function [obs, cfg] = OBSERVATION(scan, cfg, correction, draw)
 % "OBSERVATION" builds route-specific data and applies dilution once.
 % ----------------------------------------------------------------------- %
 %
 % Inputs:
 %     scan: One reader scan, optionally carrying campaign dilution metadata
-%     cfg: Resolved per-scan configuration from LOAD_MAIN_INV_CONFIG....
+%     cfg: Resolved per-scan configuration from LOAD_MAIN_INV_CONFIG, or...
+%         ...a procedure file for a raw direct mobility scan. A file uses...
+%         ...the recorded nozzle and state stand-ins and passes the sample...
+%         ...tubes of penetration.tubes for a scan of kind bracket as a...
+%         ...campaign record, flagged as from the procedure when it names...
+%         ...no campaign table, then selects smps_1d...
+%         ...route A. The resolved configuration is returned as cfg....
 %         ...observation.dead_time_unit microsecond sets the live time of...
 %         ...each raw bin to the bin time less its dead time, and the bin...
 %         ...volume to flow times live time over dilution. dma_scan.model...
@@ -57,6 +63,7 @@ function obs = OBSERVATION(scan, cfg, correction, draw)
 %         ...of the software efficiency array to CPC_EFF at the channel...
 %         ...diameters, with the draw in force, the factor and the flag...
 %         ...efficiency_replaced_applied. values stay as exported
+%     cfg: Resolved per-scan configuration with its stand-in links
 % ----------------------------------------------------------------------- %
 % Method: Kiasadegh et al. (2026, Sec. 3.3, p. 703); Wiedensohler et al....
 %     ...(2012, Appendix A5.1); Sipkens et al. (2020, part I, Eq. 23);...
@@ -73,6 +80,34 @@ function obs = OBSERVATION(scan, cfg, correction, draw)
 
 if nargin < 3, correction = struct(); end
 if nargin < 4, draw = struct(); end
+if ischar(cfg) || (isstring(cfg) && isscalar(cfg))
+    if ~strcmp(scan.source_kind, 'smps_database')
+        fail('RawSource', 'A procedure file requires a raw database scan.');
+    end
+    [data, flags, links] = prepare_scan(scan);
+    procedure = cfg;
+    cfg = UTILS.LOAD_MAIN_INV_CONFIG(procedure, data);
+    % The sample tubes of the campaign configuration are a record of the...
+        % ...campaign, those of a scan with the mobility classifier alone
+    if ~isempty(cfg.penetration.tubes)
+        tubes = scan_tubes(cfg.penetration.tubes, 'bracket', 'OBSERVATION');
+        reason = 'Sample tubes of the campaign configuration';
+        note = 'penetration.tubes from the campaign configuration';
+        if isempty(cfg.campaigns.table)
+            reason = 'Sample tubes of the procedure, no campaign table';
+            note = 'penetration.tubes from the procedure without a campaign table';
+        end
+        campaign = struct('values', struct('penetration', ...
+            struct('tubes', {tubes})), 'reasons', struct('penetration', ...
+            struct('tubes', reason)));
+        cfg = UTILS.LOAD_MAIN_INV_CONFIG(procedure, data, campaign);
+        flags{end+1} = note;
+    end
+    cfg.mode = 'smps_1d';
+    cfg.smps_1d.route = 'A';
+    cfg.stand_ins = links;
+    scan.flags = [scan.flags, flags];
+end
 if isfield(scan, 'dilution_applied') && scan.dilution_applied
     fail('AlreadyDiluted', 'An observation cannot be diluted twice.');
 end
@@ -102,6 +137,12 @@ obs = struct('mode', mode, 'route', route, 'scan_index', scan.scan_index, ...
     'source_kind', scan.source_kind, 'reduced', strcmp(route, 'B'), ...
     'dilution_applied', true, 'flags', {scan.flags}, ...
     'allowed_consumers', {{}}, 'provisional', false, 'report', {{}});
+obs.recorded_day = '';
+if isfield(scan, 'timestamp') && ~isnat(scan.timestamp)
+    stamp = scan.timestamp;
+    stamp.TimeZone = cfg.campaigns.time_zone;
+    obs.recorded_day = char(datetime(stamp, 'Format', 'yyyy-MM-dd'));
+end
 [factor, known] = dilution(scan, cfg);
 obs.dilution_factor_ratio = factor;
 obs.dilution_known = known;

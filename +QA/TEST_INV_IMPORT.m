@@ -35,7 +35,8 @@ tests = {@smps_headers, @variable_window, @impactor_missing, ...
     @counting_sources, @polarity_signs, @voltage_holds, @counter_range, ...
     @route_b_efficiency, @scan_modes, @scan_clock, @export_convention, ...
     @slow_ramp, @route_b_axis, @three_segments, @bound_loading, ...
-    @laminar_window, @split_flow_delay, @split_derived, @bounded_terms};
+    @laminar_window, @split_flow_delay, @split_derived, @bounded_terms, ...
+    @export_masses, @campaign_days};
 names = {'SMPS labels and shifts', '235-channel variable window', ...
     'impactor availability', 'reduced quantities and flags', ...
     'weight and resolution refusals', 'dilution once and missing factor', ...
@@ -61,7 +62,9 @@ names = {'SMPS labels and shifts', '235-channel variable window', ...
     'laminar window against trajectory lags', ...
     'split-flow delay of the counter tube', ...
     'tube before the tee from the recorded tube length', ...
-    'bounded draw terms at loading and in the envelope'};
+    'bounded draw terms at loading and in the envelope', ...
+    'export masses under soot_fit with either counter efficiency', ...
+    'recorded days in the time zone of the campaign'};
 pass = false(size(tests));
 for k = 1:numel(tests)
     try
@@ -249,6 +252,100 @@ end
             setfield(r, 'observation', setfield(r.observation, ...
             'route_b_software_efficiency_file_sha256', ['0' repmat('a', 1, 63)])))), ...
             'CPC_EFF:DigestMismatch', '');
+    end
+
+    function export_masses()
+        % A fallback scan whose export carries the soot_fit replacement.
+            % ...replaced takes the replaced channels, printed the channels...
+            % ...as exported, each the mean of an export with those channels
+        scfg = soot_route_b_cfg([0.3 0.55 0.8 0.92 0.97 0.99 1]);
+        scfg.calibration.k_dm.enabled = false;
+        scfg.si.calibration.k_dm.enabled = false;
+        scfg.si.scan.aac_temperature_deg_c = 296.15;
+        scfg.si.scan.aac_pressure_kpa = 101325;
+        a = smps_fixture('masses.csv', 'dW/dlogDp', 'Number', 3, false, false);
+        o = INV.OBSERVATION(a.scans{1}, scfg);
+        check(isfield(o, 'efficiency_replaced') && ...
+            numel(unique(round(o.efficiency_factor, 12))) == 3);
+        scan = struct('scan_key', 'export_1', 'setpoint_nm', 10, ...
+            'route', 'B', 'observation', [], 'config', scfg, ...
+            'exclusion', 'F3: no complete raw record, MCC-off export as fallback', ...
+            'export', o);
+        chosen = scfg;
+        chosen.total_mass.export_efficiency = 'replaced';
+        replaced = INV.MASS(scan, [], struct('form', 'tandem'), chosen);
+        chosen.total_mass.export_efficiency = 'printed';
+        printed = INV.MASS(scan, [], struct('form', 'tandem'), chosen);
+        plain_export = rmfield(o, {'efficiency_replaced', ...
+            'efficiency_replaced_applied', 'efficiency_replaced_applications'});
+        as_replaced = scan;
+        as_replaced.export = plain_export;
+        as_replaced.export.values = o.efficiency_replaced;
+        reference = INV.MASS(as_replaced, [], struct('form', 'tandem'), chosen);
+        as_printed = scan;
+        as_printed.export = plain_export;
+        exported = INV.MASS(as_printed, [], struct('form', 'tandem'), chosen);
+        near(replaced.mean_mass_kg/reference.mean_mass_kg, 1);
+        near(printed.mean_mass_kg/exported.mean_mass_kg, 1);
+        check(isfinite(replaced.mean_mass_kg) && ...
+            abs(replaced.mean_mass_kg/printed.mean_mass_kg-1) > 1e-6);
+        check(all(ismember({'export_route', 'efficiency_replaced'}, replaced.flags)) && ...
+            ~any(strcmp(replaced.flags, 'efficiency_as_exported')));
+        check(all(ismember({'export_route', 'efficiency_as_exported'}, printed.flags)) && ...
+            ~any(strcmp(printed.flags, 'efficiency_replaced')));
+        % Without a replacement the export keeps its channels in both cases
+        chosen.total_mass.export_efficiency = 'replaced';
+        bare = INV.MASS(as_printed, [], struct('form', 'tandem'), chosen);
+        near(bare.mean_mass_kg/exported.mean_mass_kg, 1);
+        check(any(strcmp(bare.flags, 'efficiency_as_exported')));
+        % A second application of the factor and an unknown choice stop
+        twice = scan;
+        twice.export.efficiency_replaced_applications = 2;
+        expect(@() INV.MASS(twice, [], struct('form', 'tandem'), chosen), ...
+            'MASS:ExportEfficiency', 'once');
+        chosen.total_mass.export_efficiency = 'software';
+        expect(@() INV.MASS(scan, [], struct('form', 'tandem'), chosen), ...
+            'MASS:ExportEfficiency', 'replaced or printed');
+    end
+
+    function campaign_days()
+        % Three repeats of one setpoint, 16:53 to 17:01 local time on 26 Jul...
+            % ...2024, as the instrument database stores them in UTC. The...
+            % ...campaign zone gives them one day, UTC splits them over two
+        a = smps_fixture('days.csv', 'dW/dlogDp', 'Number', 3, false, false);
+        scan = a.scans{1};
+        local = cfg;
+        local.campaigns.time_zone = 'America/Vancouver';
+        utc = cfg;
+        utc.campaigns.time_zone = 'UTC';
+        stamps = datetime({'2024-07-26 23:53:18', '2024-07-26 23:57:23', ...
+            '2024-07-27 00:01:29'}, 'InputFormat', 'yyyy-MM-dd HH:mm:ss', ...
+            'TimeZone', 'UTC');
+        in_zone = cell(1, 3);
+        in_utc = cell(1, 3);
+        for j = 1:3
+            scan.timestamp = stamps(j);
+            o = INV.OBSERVATION(scan, local);
+            in_zone{j} = o.recorded_day;
+            o = INV.OBSERVATION(scan, utc);
+            in_utc{j} = o.recorded_day;
+        end
+        check(all(strcmp(in_zone, '2024-07-26')));
+        check(isequal(in_utc, {'2024-07-26', '2024-07-26', '2024-07-27'}));
+        % An export stamp is the clock of the instrument computer, so it...
+            % ...falls on the day of its database repeats in UTC, 01:52 and...
+            % ...01:55 on the next day
+        scan.timestamp = datetime(2025, 2, 12, 17, 58, 8);
+        o = INV.OBSERVATION(scan, local);
+        exported = o.recorded_day;
+        repeats = datetime(2025, 2, 13, [1 1], [52 55], 0, 'TimeZone', 'UTC');
+        recorded = cell(1, 2);
+        for j = 1:2
+            scan.timestamp = repeats(j);
+            o = INV.OBSERVATION(scan, local);
+            recorded{j} = o.recorded_day;
+        end
+        check(strcmp(exported, '2025-02-12') && all(strcmp(recorded, '2025-02-12')));
     end
 
     function weight_errors()

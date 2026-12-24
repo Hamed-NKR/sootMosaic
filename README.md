@@ -30,6 +30,8 @@ flowchart TD
     LD2 -->|simulated population| VALID[main_valid_v3]
     TEM -->|TEM summary| VALID
     INV --> DENSITY[Processed effective-density data]
+    INV --> MASS[main_total_mass]
+    AAC[Direct aerodynamic scans] --> MASS
     DENSITY --> VALID
 ```
 
@@ -161,6 +163,26 @@ control condition mappings, fits, reference relations, and exports.
 
 ## Inversion of tandem data
 
+`main_total_mass` computes the low- and high-agglomeration mass totals after
+the tandem measurements. It integrates the mean particle mass of each full
+size curve, applies the calibration factor at every size, averages repeats
+and fits all setpoints. The direct aerodynamic scans give the final integral.
+
+```matlab
+main_total_mass
+```
+
+The procedure configuration supplies the campaign paths, direct AAC exports
+and named mobility records. The command runs the tandem stage with mass
+output, reads the direct scans and saves `total_mass.mat` under `outputs.root`.
+Raw mobility scans use the campaign scan preparation for the recorded
+impactor nozzle, aerosol-flow stand-in and neutralizer state.
+The [total mass calculation](docs/inversion.md#total-mass-concentration)
+defines the input fields, units, retained flags and uncertainty choices.
+Failed scans retain rows beside healthy results. The uncertainty includes
+direct-scan repeat scatter and supports independent, sweep, day and supplied
+fit covariance. Missing uncertainty parts leave the budget incomplete.
+
 - Readers load SMPS exports, SMPS database records and AAC scans together with their recorded flows, pressure and temperature. A database read limited to listed record ids converts the count arrays of other records only when a listed record is incomplete.
 - Forward models of the classifiers, particle charging, tube losses and counter efficiency turn each scan into a matrix problem. Raw SMPS scans follow the recorded voltage command, with the laminar transit through the classifier column and the split flow of the counter tube included. The tube before the make-up tee can follow the recorded tube length of each scan, and sample lines can be listed per kind of scan. The optional laminar up-scan area correction follows Collins et al. (2004, Eq. 9) and defaults to false.
 - Flows of the mobility classifier come from the instrument record, or from the campaign record for the flows that `campaigns.calibrated_flows` names.
@@ -209,6 +231,7 @@ Each parent remains a patch of its own primary size, giving the hybrid a mosaic 
 | --- | --- |
 | `main_LD1_v3.m`, `main_scale_v2.m`, `main_scatter_v8.m`, `main_LD2_v3.m` | Simulation and calibration stages |
 | `main_tem_analysis_v1.m`, `main_valid_v3.m` | Measurement analysis and validation |
+| `main_total_mass.m` | Total mass stage after tandem processing, with direct aerodynamic scans |
 | Other `main_*` and `post_*` scripts | Shielding, collapse, and post-processing using configured `post` inputs |
 | `config/` | Task examples, model profiles, and dataset and instrument registries |
 | `docs/` | Setup, configuration, transport, and inversion guides |

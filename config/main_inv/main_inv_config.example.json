@@ -1,5 +1,25 @@
 {
   "config_version": 1,
+  "total_mass": {
+    "tandem_inventory": "inputs/total_mass_records.json",
+    "aerodynamic": [
+      {"condition_id": "low", "file": "", "expected_scans": 4},
+      {"condition_id": "high", "file": "", "expected_scans": 4}
+    ],
+    "expected_mobility_runs": 16,
+    "mobility": [
+      {"key": "high_2025-02-06_135008", "export_file": "2025-02-06_135008_smps.csv", "condition_id": "high", "day": "2025-02-06", "record_ids": [], "sweep_keys": ["06FEB25_R1_EXAGGLOM_TANDEM"], "dilution": 4},
+      {"key": "high_2025-02-06_194637", "export_file": "2025-02-06_194637_smps.csv", "condition_id": "high", "day": "2025-02-06", "record_ids": [], "sweep_keys": ["06FEB25_R2_EXAGGLOM_TANDEM"], "dilution": 4},
+      {"key": "high_2025-02-12_173633", "export_file": "2025-02-12_173633_smps.csv", "condition_id": "high", "day": "2025-02-12", "record_ids": [], "sweep_keys": ["12FEB25_R1_EXAGLOM_TANDEM"], "dilution": 4},
+      {"key": "high_2025-02-12_193113", "export_file": "2025-02-12_193113_smps.csv", "condition_id": "high", "day": "2025-02-12", "record_ids": [], "sweep_keys": ["12FEB25_R2_EXAGLOM_TANDEM"], "dilution": 4},
+      {"key": "low_2025-02-06_131033", "export_file": "2025-02-06_131033_smps.csv", "condition_id": "low", "day": "2025-02-06", "record_ids": [], "sweep_keys": ["11FEB25_LOAGLOM_TANDEM"], "dilution": 20},
+      {"key": "low_2025-02-11_093550", "export_file": "2025-02-11_093550_smps.csv", "condition_id": "low", "day": "2025-02-11", "record_ids": [], "sweep_keys": ["11FEB25_LOAGLOM_TANDEM"], "dilution": 20}
+    ],
+    "uncertainty": {},
+    "export_efficiency": "replaced",
+    "aac_spectrum": "corrected",
+    "relation": "mean_mass"
+  },
   "model_profile": "current",
   "mode": "tandem",
   "campaigns": {

@@ -153,6 +153,29 @@ SOFTWARE.
 
 ## Density calibration and mass methods
 
+`+INV/HATCH_CHOATE.m` adapts the integrated and weighted-diameter formulas
+of `hc` in autils. The `bin_number` option of
+`+INV/MASS.m` adopts the per-bin number convention of `dn2m` and converts
+it to the package differential convention, including its covariance.
+
+Software source is Timothy A. Sipkens, autils,
+github.com/tsipkens/autils, commit
+`3fae6d0b08f7cd4fb34202ccbbbf87118b2cb60d`, GPL-3.
+These functions carry no individual copyright block. The combined
+distribution uses GPL-3, whose text is retained in LICENSE. The adapted
+source adds argument validation, elementwise operations and explicit units.
+Missing bins produce an error instead of entering a sum that ignores NaN.
+
+The formula paper is Hatch, T. and Choate, S. P. (1929), Statistical
+description of the size properties of non uniform particulate substances,
+Journal of the Franklin Institute 207, 369-387. This is a method citation.
+The autils file names no associated software paper.
+
+`+QA/TEST_INV_TOTAL_MASS.m` compares the closed form, cell quadrature and
+per-bin sum. It checks nonuniform bins and covariance conversion, calibration
+once, missing inputs, narrow distributions and vector arguments.
+`+QA/TEST_INV_TOTAL_MASS.m` contains independent arithmetic checks.
+
 - `+INV/CALIB_K.m`: Perraud, Smith and Olfert (2023, supplement
   Fig. S5); Kiasadegh et al. (2026, Eqs. 33 and 34); Sapkota et al.
   (2025, SI Sec. S3 and Fig. S3) for the PEG points and the fitted factor;

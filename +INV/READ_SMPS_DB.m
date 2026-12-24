@@ -1,9 +1,10 @@
-function result = READ_SMPS_DB(file, cfg)
+function result = READ_SMPS_DB(file, cfg, keep_failed)
 % "READ_SMPS_DB" reads named raw records and preserves unresolved exposure.
 % ----------------------------------------------------------------------- %
 %
 % Inputs:
 %     file: Database file, unused for the configured csv fallback
+%     keep_failed: Optional logical retaining decoded counts after failure
 %     cfg: Resolved import configuration from LOAD_MAIN_INV_CONFIG....
 %         ...inputs.record_ids limits the returned records to the listed ids, the...
 %         ...timing units do not depend on the selection. si.geometry and...
@@ -57,6 +58,10 @@ function result = READ_SMPS_DB(file, cfg)
 %     ...manual (2016, Appendix C, Table C-2). The normal scan mode has...
 %     ...another layout, see config/main_inv/DEFAULTS.md, section 5.
 
+if nargin < 3, keep_failed = false; end
+if ~islogical(keep_failed) || ~isscalar(keep_failed)
+    fail('Options', 'keep_failed must be a logical scalar.');
+end
 tables = {'CatenaDataRecord', 'CatenaHeaderRecord', 'CatenaDeviceRecord'};
 columns = {
     {'id', 'timestamp', 'dataIndex', 'parentId', 'tLow', 'tUp', 'tHigh', ...
@@ -216,9 +221,20 @@ scales = struct('parent', num2cell(NaN(numel(records{1}), 1)), ...
     % ...selected and cannot be read are skipped, those of another scan mode...
     % ...included
 tried = false(numel(records{1}), 1);
+failed = cell(size(tried));
+decoded = cell(size(tried));
 for k = wanted(:)'
     tried(k) = true;
-    p = parse_record(records{1}{k});
+    try
+        if keep_failed
+            decoded{k} = series(records{1}{k}.countsData, 'countsData');
+        end
+        p = parse_record(records{1}{k});
+    catch err
+        if ~keep_failed, rethrow(err); end
+        failed{k} = failure_detail(err, 'database_scan', '', true);
+        continue
+    end
     if isempty(p), continue; end
     if p.complete
         scales(k) = struct('parent', p.parent, 'scale', p.scale);
@@ -227,10 +243,34 @@ for k = wanted(:)'
 end
 for k = wanted(:)'
     raw = records{1}{k};
+    if ~isempty(failed{k})
+        result.excluded(end+1) = failed_record(k, raw, decoded{k}, failed{k});
+        continue
+    end
+    try
     valid = logical_field(raw.isValid, 'isValid');
     if ~valid
-        result.excluded(end+1) = excluded_entry(k, ...
+        entry = excluded_entry(k, ...
             numeric(raw.id, 'CatenaDataRecord.id'), 'X1: isValid false');
+        if keep_failed
+            entry.counts_partial = series(raw.countsData, 'countsData');
+            entry.dead_partial = series(raw.deadTimeData, 'deadTimeData');
+            entry.counts_length = numel(entry.counts_partial);
+            entry.dead_length = numel(entry.dead_partial);
+            stamp = NaT(1, 'TimeZone', 'UTC');
+            try
+                stamp = datetime(char(string(raw.timestamp)), ...
+                    'InputFormat', 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z''', ...
+                    'TimeZone', 'UTC');
+            catch
+                % Keep the counts when the recorded date cannot be read
+            end
+            entry.scan = struct('timestamp', stamp, ...
+                'record_id', entry.record_id, ...
+                'flags', {{'record_invalid'}}, ...
+                'channels', struct('values', entry.counts_partial));
+        end
+        result.excluded(end+1) = entry;
         continue
     end
     p = parsed{k};
@@ -313,7 +353,30 @@ for k = wanted(:)'
     entry.scan = scan;
     entry.scan_mode = 'wide_range';
     result.excluded(end+1) = entry;
+    catch err
+        if ~keep_failed, rethrow(err); end
+        detail = failure_detail(err, 'database_scan', '', true);
+        result.excluded(end+1) = failed_record(k, raw, decoded{k}, detail);
+    end
 end
+end
+
+function entry = failed_record(index, raw, counts, detail)
+% "failed_record" retains decoded counts with a fixed failure reason.
+entry = excluded_entry(index, numeric(raw.id, 'CatenaDataRecord.id'), ...
+    detail.reason);
+entry.counts_partial = counts;
+entry.counts_length = numel(counts);
+stamp = NaT(1, 'TimeZone', 'UTC');
+try
+    stamp = datetime(char(string(raw.timestamp)), ...
+        'InputFormat', 'yyyy-MM-dd''T''HH:mm:ss.SSS''Z''', 'TimeZone', 'UTC');
+catch
+    % Retain counts without assigning a day
+end
+entry.scan = struct('timestamp', stamp, ...
+    'record_id', entry.record_id, 'flags', {{detail.reason}}, ...
+    'channels', struct('values', counts), 'failure_detail', detail);
 end
 
 function [parsed, scales, tried] = read_timing(data_records, parsed, ...

@@ -1,0 +1,1366 @@
+[
+    {
+        "key":  "06FEB25_R1_EXAGGLOM_TANDEM",
+        "day":  "2025-02-06",
+        "condition_id":  "Hi-Aglom",
+        "campaign_id":  "Feb 2025",
+        "scans":  [
+                      {
+                          "scan_key":  "2025-02-06_153534_smps:1:06/02/2025 15:35:36",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r18",
+                          "setpoint_nm":  74.3
+                      },
+                      {
+                          "scan_key":  "2025-02-06_153534_smps:2:06/02/2025 15:39:38",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r18",
+                          "setpoint_nm":  74.3
+                      },
+                      {
+                          "scan_key":  "2025-02-06_153534_smps:3:06/02/2025 15:43:41",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r18",
+                          "setpoint_nm":  74.3
+                      },
+                      {
+                          "scan_key":  "2025-02-06_154946_smps:1:06/02/2025 15:49:48",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r21",
+                          "setpoint_nm":  83.8
+                      },
+                      {
+                          "scan_key":  "2025-02-06_154946_smps:2:06/02/2025 15:53:51",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r21",
+                          "setpoint_nm":  83.8
+                      },
+                      {
+                          "scan_key":  "2025-02-06_154946_smps:3:06/02/2025 15:57:54",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r21",
+                          "setpoint_nm":  83.8
+                      },
+                      {
+                          "scan_key":  "2025-02-06_161211_smps:1:06/02/2025 16:12:12",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r24",
+                          "setpoint_nm":  94.5
+                      },
+                      {
+                          "scan_key":  "2025-02-06_161211_smps:2:06/02/2025 16:16:16",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r24",
+                          "setpoint_nm":  94.5
+                      },
+                      {
+                          "scan_key":  "2025-02-06_161211_smps:3:06/02/2025 16:20:21",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r24",
+                          "setpoint_nm":  94.5
+                      },
+                      {
+                          "scan_key":  "2025-02-06_162548_smps:1:06/02/2025 16:25:50",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r27",
+                          "setpoint_nm":  106.6
+                      },
+                      {
+                          "scan_key":  "2025-02-06_162548_smps:2:06/02/2025 16:29:51",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r27",
+                          "setpoint_nm":  106.6
+                      },
+                      {
+                          "scan_key":  "2025-02-06_162548_smps:3:06/02/2025 16:33:55",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r27",
+                          "setpoint_nm":  106.6
+                      },
+                      {
+                          "scan_key":  "2025-02-06_163937_smps:1:06/02/2025 16:39:42",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r30",
+                          "setpoint_nm":  120.2
+                      },
+                      {
+                          "scan_key":  "2025-02-06_163937_smps:2:06/02/2025 16:43:43",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r30",
+                          "setpoint_nm":  120.2
+                      },
+                      {
+                          "scan_key":  "2025-02-06_163937_smps:3:06/02/2025 16:47:48",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r30",
+                          "setpoint_nm":  120.2
+                      },
+                      {
+                          "scan_key":  "2025-02-06_165414_smps:1:06/02/2025 16:54:15",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r33",
+                          "setpoint_nm":  135.6
+                      },
+                      {
+                          "scan_key":  "2025-02-06_165414_smps:2:06/02/2025 16:58:20",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r33",
+                          "setpoint_nm":  135.6
+                      },
+                      {
+                          "scan_key":  "2025-02-06_165414_smps:3:06/02/2025 17:03:29",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r33",
+                          "setpoint_nm":  135.6
+                      },
+                      {
+                          "scan_key":  "2025-02-06_170904_smps:1:06/02/2025 17:09:05",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r36",
+                          "setpoint_nm":  152.9
+                      },
+                      {
+                          "scan_key":  "2025-02-06_170904_smps:2:06/02/2025 17:13:11",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r36",
+                          "setpoint_nm":  152.9
+                      },
+                      {
+                          "scan_key":  "2025-02-06_170904_smps:3:06/02/2025 17:17:16",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r36",
+                          "setpoint_nm":  152.9
+                      },
+                      {
+                          "scan_key":  "2025-02-06_173227_smps:1:06/02/2025 17:35:07",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r39",
+                          "setpoint_nm":  172.4
+                      },
+                      {
+                          "scan_key":  "2025-02-06_173227_smps:2:06/02/2025 17:39:14",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r39",
+                          "setpoint_nm":  172.4
+                      },
+                      {
+                          "scan_key":  "2025-02-06_173227_smps:3:06/02/2025 17:43:20",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r39",
+                          "setpoint_nm":  172.4
+                      },
+                      {
+                          "scan_key":  "2025-02-06_173227_smps:4:06/02/2025 17:47:26",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r39",
+                          "setpoint_nm":  172.4
+                      },
+                      {
+                          "scan_key":  "2025-02-06_175756_smps:1:06/02/2025 17:58:03",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r43",
+                          "setpoint_nm":  194.5
+                      },
+                      {
+                          "scan_key":  "2025-02-06_175756_smps:2:06/02/2025 18:02:09",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r43",
+                          "setpoint_nm":  194.5
+                      },
+                      {
+                          "scan_key":  "2025-02-06_175756_smps:3:06/02/2025 18:06:15",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r43",
+                          "setpoint_nm":  194.5
+                      },
+                      {
+                          "scan_key":  "2025-02-06_181224_smps:1:06/02/2025 18:12:32",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r46",
+                          "setpoint_nm":  219.3
+                      },
+                      {
+                          "scan_key":  "2025-02-06_181224_smps:2:06/02/2025 18:17:45",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r46",
+                          "setpoint_nm":  219.3
+                      },
+                      {
+                          "scan_key":  "2025-02-06_181224_smps:3:06/02/2025 18:26:07",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r46",
+                          "setpoint_nm":  219.3
+                      }
+                  ]
+    },
+    {
+        "key":  "06FEB25_R2_EXAGGLOM_TANDEM",
+        "day":  "2025-02-06",
+        "condition_id":  "Hi-Aglom",
+        "campaign_id":  "Feb 2025",
+        "scans":  [
+                      {
+                          "scan_key":  "2025-02-06_202316_smps:1:06/02/2025 20:23:45",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r53",
+                          "setpoint_nm":  70
+                      },
+                      {
+                          "scan_key":  "2025-02-06_202316_smps:2:06/02/2025 20:27:54",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r53",
+                          "setpoint_nm":  70
+                      },
+                      {
+                          "scan_key":  "2025-02-06_202316_smps:3:06/02/2025 20:32:03",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r53",
+                          "setpoint_nm":  70
+                      },
+                      {
+                          "scan_key":  "2025-02-06_203727_smps:1:06/02/2025 20:37:28",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r56",
+                          "setpoint_nm":  78.9
+                      },
+                      {
+                          "scan_key":  "2025-02-06_203727_smps:2:06/02/2025 20:41:36",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r56",
+                          "setpoint_nm":  78.9
+                      },
+                      {
+                          "scan_key":  "2025-02-06_203727_smps:3:06/02/2025 20:45:46",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r56",
+                          "setpoint_nm":  78.9
+                      },
+                      {
+                          "scan_key":  "2025-02-06_205441_smps:1:06/02/2025 20:54:42",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r59",
+                          "setpoint_nm":  89
+                      },
+                      {
+                          "scan_key":  "2025-02-06_205441_smps:2:06/02/2025 20:58:51",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r59",
+                          "setpoint_nm":  89
+                      },
+                      {
+                          "scan_key":  "2025-02-06_205441_smps:3:06/02/2025 21:03:00",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r59",
+                          "setpoint_nm":  89
+                      },
+                      {
+                          "scan_key":  "2025-02-06_210954_smps:1:06/02/2025 21:10:10",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r62",
+                          "setpoint_nm":  100.4
+                      },
+                      {
+                          "scan_key":  "2025-02-06_210954_smps:2:06/02/2025 21:14:12",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r62",
+                          "setpoint_nm":  100.4
+                      },
+                      {
+                          "scan_key":  "2025-02-06_210954_smps:3:06/02/2025 21:18:22",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r62",
+                          "setpoint_nm":  100.4
+                      },
+                      {
+                          "scan_key":  "2025-02-06_212615_smps:1:06/02/2025 21:26:24",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r65",
+                          "setpoint_nm":  113.2
+                      },
+                      {
+                          "scan_key":  "2025-02-06_212615_smps:2:06/02/2025 21:30:34",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r65",
+                          "setpoint_nm":  113.2
+                      },
+                      {
+                          "scan_key":  "2025-02-06_212615_smps:3:06/02/2025 21:34:44",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r65",
+                          "setpoint_nm":  113.2
+                      },
+                      {
+                          "scan_key":  "2025-02-06_220141_smps:1:06/02/2025 22:02:11",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r68",
+                          "setpoint_nm":  127.7
+                      },
+                      {
+                          "scan_key":  "2025-02-06_220141_smps:2:06/02/2025 22:06:12",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r68",
+                          "setpoint_nm":  127.7
+                      },
+                      {
+                          "scan_key":  "2025-02-06_220141_smps:3:06/02/2025 22:10:14",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r68",
+                          "setpoint_nm":  127.7
+                      },
+                      {
+                          "scan_key":  "2025-02-06_221534_smps:1:06/02/2025 22:15:39",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r71",
+                          "setpoint_nm":  144
+                      },
+                      {
+                          "scan_key":  "2025-02-06_221534_smps:2:06/02/2025 22:21:37",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r71",
+                          "setpoint_nm":  144
+                      },
+                      {
+                          "scan_key":  "2025-02-06_221534_smps:3:06/02/2025 22:28:37",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r71",
+                          "setpoint_nm":  144
+                      },
+                      {
+                          "scan_key":  "2025-02-06_223721_smps:1:06/02/2025 22:38:41",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r74",
+                          "setpoint_nm":  162.4
+                      },
+                      {
+                          "scan_key":  "2025-02-06_223721_smps:2:06/02/2025 22:42:44",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r74",
+                          "setpoint_nm":  162.4
+                      },
+                      {
+                          "scan_key":  "2025-02-06_223721_smps:3:06/02/2025 22:46:45",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r74",
+                          "setpoint_nm":  162.4
+                      },
+                      {
+                          "scan_key":  "2025-02-06_225352_smps:1:06/02/2025 22:53:57",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r77",
+                          "setpoint_nm":  183.1
+                      },
+                      {
+                          "scan_key":  "2025-02-06_225352_smps:2:06/02/2025 22:58:53",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r77",
+                          "setpoint_nm":  183.1
+                      },
+                      {
+                          "scan_key":  "2025-02-06_225352_smps:3:06/02/2025 23:05:44",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r77",
+                          "setpoint_nm":  183.1
+                      },
+                      {
+                          "scan_key":  "2025-02-06_231213_smps:1:06/02/2025 23:12:28",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r80",
+                          "setpoint_nm":  206.5
+                      },
+                      {
+                          "scan_key":  "2025-02-06_231213_smps:2:06/02/2025 23:16:32",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r80",
+                          "setpoint_nm":  206.5
+                      },
+                      {
+                          "scan_key":  "2025-02-06_231213_smps:3:06/02/2025 23:21:25",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r80",
+                          "setpoint_nm":  206.5
+                      },
+                      {
+                          "scan_key":  "2025-02-06_231213_smps:4:06/02/2025 23:25:30",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r80",
+                          "setpoint_nm":  206.5
+                      },
+                      {
+                          "scan_key":  "2025-02-06_231213_smps:5:06/02/2025 23:29:37",
+                          "step_key":  "2025-02-06:2025-02-06_pfa_et_nit:smps_logsheet:r80",
+                          "setpoint_nm":  206.5
+                      }
+                  ]
+    },
+    {
+        "key":  "11FEB25_LOAGLOM_TANDEM",
+        "day":  "2025-02-11",
+        "condition_id":  "Lo-Aglom",
+        "campaign_id":  "Feb 2025",
+        "scans":  [
+                      {
+                          "scan_key":  "2025-02-11_094550_smps:1:11/02/2025 09:45:51",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r6",
+                          "setpoint_nm":  25
+                      },
+                      {
+                          "scan_key":  "2025-02-11_094550_smps:2:11/02/2025 09:48:53",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r6",
+                          "setpoint_nm":  25
+                      },
+                      {
+                          "scan_key":  "2025-02-11_095236_smps:1:11/02/2025 09:52:38",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r8",
+                          "setpoint_nm":  30.8
+                      },
+                      {
+                          "scan_key":  "2025-02-11_095236_smps:2:11/02/2025 09:55:40",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r8",
+                          "setpoint_nm":  30.8
+                      },
+                      {
+                          "scan_key":  "2025-02-11_095909_smps:1:11/02/2025 09:59:11",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r10",
+                          "setpoint_nm":  38
+                      },
+                      {
+                          "scan_key":  "2025-02-11_095909_smps:2:11/02/2025 10:02:14",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r10",
+                          "setpoint_nm":  38
+                      },
+                      {
+                          "scan_key":  "2025-02-11_100630_smps:1:11/02/2025 10:06:32",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r12",
+                          "setpoint_nm":  46.8
+                      },
+                      {
+                          "scan_key":  "2025-02-11_100630_smps:2:11/02/2025 10:09:33",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r12",
+                          "setpoint_nm":  46.8
+                      },
+                      {
+                          "scan_key":  "2025-02-11_101338_smps:1:11/02/2025 10:13:40",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r14",
+                          "setpoint_nm":  57.8
+                      },
+                      {
+                          "scan_key":  "2025-02-11_101338_smps:2:11/02/2025 10:16:43",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r14",
+                          "setpoint_nm":  57.8
+                      },
+                      {
+                          "scan_key":  "2025-02-11_102046_smps:1:11/02/2025 10:20:48",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r16",
+                          "setpoint_nm":  71.2
+                      },
+                      {
+                          "scan_key":  "2025-02-11_102046_smps:2:11/02/2025 10:23:51",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r16",
+                          "setpoint_nm":  71.2
+                      },
+                      {
+                          "scan_key":  "2025-02-11_102732_smps:1:11/02/2025 10:27:34",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r18",
+                          "setpoint_nm":  87.8
+                      },
+                      {
+                          "scan_key":  "2025-02-11_102732_smps:2:11/02/2025 10:30:37",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r18",
+                          "setpoint_nm":  87.8
+                      },
+                      {
+                          "scan_key":  "2025-02-11_103515_smps:1:11/02/2025 10:35:17",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r20",
+                          "setpoint_nm":  108.2
+                      },
+                      {
+                          "scan_key":  "2025-02-11_103515_smps:2:11/02/2025 10:38:21",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r20",
+                          "setpoint_nm":  108.2
+                      },
+                      {
+                          "scan_key":  "2025-02-11_104204_smps:1:11/02/2025 10:42:06",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r22",
+                          "setpoint_nm":  133.4
+                      },
+                      {
+                          "scan_key":  "2025-02-11_104204_smps:2:11/02/2025 10:45:07",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r22",
+                          "setpoint_nm":  133.4
+                      },
+                      {
+                          "scan_key":  "2025-02-11_105004_smps:1:11/02/2025 10:50:06",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r24",
+                          "setpoint_nm":  164.5
+                      },
+                      {
+                          "scan_key":  "2025-02-11_105004_smps:2:11/02/2025 10:53:09",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r24",
+                          "setpoint_nm":  164.5
+                      },
+                      {
+                          "scan_key":  "2025-02-11_105732_smps:1:11/02/2025 10:57:34",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r26",
+                          "setpoint_nm":  202.8
+                      },
+                      {
+                          "scan_key":  "2025-02-11_105732_smps:2:11/02/2025 11:00:41",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r26",
+                          "setpoint_nm":  202.8
+                      },
+                      {
+                          "scan_key":  "2025-02-11_110429_smps:1:11/02/2025 11:04:32",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r28",
+                          "setpoint_nm":  250
+                      },
+                      {
+                          "scan_key":  "2025-02-11_110429_smps:2:11/02/2025 11:07:32",
+                          "step_key":  "2025-02-11:2025-02-11_pfa_et_nit:smps_logsheet:r28",
+                          "setpoint_nm":  250
+                      }
+                  ]
+    },
+    {
+        "key":  "12FEB25_R1_EXAGLOM_TANDEM",
+        "day":  "2025-02-12",
+        "condition_id":  "Hi-Aglom",
+        "campaign_id":  "Feb 2025",
+        "scans":  [
+                      {
+                          "scan_key":  "2025-02-12_174523_smps:1:12/02/2025 17:45:25",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r9",
+                          "setpoint_nm":  60
+                      },
+                      {
+                          "scan_key":  "2025-02-12_174523_smps:2:12/02/2025 17:48:28",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r9",
+                          "setpoint_nm":  60
+                      },
+                      {
+                          "scan_key":  "2025-02-12_175203_smps:1:12/02/2025 17:52:05",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r11",
+                          "setpoint_nm":  67.6
+                      },
+                      {
+                          "scan_key":  "2025-02-12_175203_smps:2:12/02/2025 17:55:06",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r11",
+                          "setpoint_nm":  67.6
+                      },
+                      {
+                          "scan_key":  "2025-02-12_175203_smps:3:12/02/2025 17:58:08",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r11",
+                          "setpoint_nm":  67.6
+                      },
+                      {
+                          "scan_key":  "2025-02-12_180208_smps:1:12/02/2025 18:02:10",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r14",
+                          "setpoint_nm":  76.1
+                      },
+                      {
+                          "scan_key":  "2025-02-12_180208_smps:2:12/02/2025 18:05:12",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r14",
+                          "setpoint_nm":  76.1
+                      },
+                      {
+                          "scan_key":  "2025-02-12_181029_smps:1:12/02/2025 18:10:31",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r16",
+                          "setpoint_nm":  85.7
+                      },
+                      {
+                          "scan_key":  "2025-02-12_181029_smps:2:12/02/2025 18:13:34",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r16",
+                          "setpoint_nm":  85.7
+                      },
+                      {
+                          "scan_key":  "2025-02-12_181843_smps:1:12/02/2025 18:18:45",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r18",
+                          "setpoint_nm":  96.5
+                      },
+                      {
+                          "scan_key":  "2025-02-12_181843_smps:2:12/02/2025 18:21:48",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r18",
+                          "setpoint_nm":  96.5
+                      },
+                      {
+                          "scan_key":  "2025-02-12_182534_smps:1:12/02/2025 18:25:36",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r20",
+                          "setpoint_nm":  108.7
+                      },
+                      {
+                          "scan_key":  "2025-02-12_182534_smps:2:12/02/2025 18:28:40",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r20",
+                          "setpoint_nm":  108.7
+                      },
+                      {
+                          "scan_key":  "2025-02-12_183222_smps:1:12/02/2025 18:32:30",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r22",
+                          "setpoint_nm":  122.5
+                      },
+                      {
+                          "scan_key":  "2025-02-12_183222_smps:2:12/02/2025 18:35:34",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r22",
+                          "setpoint_nm":  122.5
+                      },
+                      {
+                          "scan_key":  "2025-02-12_183916_smps:1:12/02/2025 18:39:19",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r24",
+                          "setpoint_nm":  137.9
+                      },
+                      {
+                          "scan_key":  "2025-02-12_183916_smps:2:12/02/2025 18:42:23",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r24",
+                          "setpoint_nm":  137.9
+                      },
+                      {
+                          "scan_key":  "2025-02-12_184745_smps:1:12/02/2025 18:47:47",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r26",
+                          "setpoint_nm":  155.4
+                      },
+                      {
+                          "scan_key":  "2025-02-12_184745_smps:2:12/02/2025 18:50:52",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r26",
+                          "setpoint_nm":  155.4
+                      },
+                      {
+                          "scan_key":  "2025-02-12_185502_smps:1:12/02/2025 18:55:04",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r28",
+                          "setpoint_nm":  175
+                      },
+                      {
+                          "scan_key":  "2025-02-12_185502_smps:2:12/02/2025 18:58:19",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r28",
+                          "setpoint_nm":  175
+                      },
+                      {
+                          "scan_key":  "2025-02-12_190222_smps:1:12/02/2025 19:02:26",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r30",
+                          "setpoint_nm":  197.1
+                      },
+                      {
+                          "scan_key":  "2025-02-12_190222_smps:2:12/02/2025 19:05:42",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r30",
+                          "setpoint_nm":  197.1
+                      },
+                      {
+                          "scan_key":  "2025-02-12_190951_smps:1:12/02/2025 19:09:53",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r32",
+                          "setpoint_nm":  222
+                      },
+                      {
+                          "scan_key":  "2025-02-12_190951_smps:2:12/02/2025 19:12:59",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r32",
+                          "setpoint_nm":  222
+                      }
+                  ]
+    },
+    {
+        "key":  "12FEB25_R2_EXAGLOM_TANDEM",
+        "day":  "2025-02-12",
+        "condition_id":  "Hi-Aglom",
+        "campaign_id":  "Feb 2025",
+        "scans":  [
+                      {
+                          "scan_key":  "2025-02-12_194454_smps:1:12/02/2025 19:44:57",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r37",
+                          "setpoint_nm":  63.7
+                      },
+                      {
+                          "scan_key":  "2025-02-12_194454_smps:2:12/02/2025 19:47:58",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r37",
+                          "setpoint_nm":  63.7
+                      },
+                      {
+                          "scan_key":  "2025-02-12_195204_smps:1:12/02/2025 19:52:05",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r39",
+                          "setpoint_nm":  71.7
+                      },
+                      {
+                          "scan_key":  "2025-02-12_195204_smps:2:12/02/2025 19:55:13",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r39",
+                          "setpoint_nm":  71.7
+                      },
+                      {
+                          "scan_key":  "2025-02-12_195928_smps:1:12/02/2025 19:59:30",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r41",
+                          "setpoint_nm":  80.8
+                      },
+                      {
+                          "scan_key":  "2025-02-12_195928_smps:2:12/02/2025 20:02:38",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r41",
+                          "setpoint_nm":  80.8
+                      },
+                      {
+                          "scan_key":  "2025-02-12_200709_smps:1:12/02/2025 20:07:11",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r43",
+                          "setpoint_nm":  91
+                      },
+                      {
+                          "scan_key":  "2025-02-12_200709_smps:2:12/02/2025 20:10:20",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r43",
+                          "setpoint_nm":  91
+                      },
+                      {
+                          "scan_key":  "2025-02-12_201403_smps:1:12/02/2025 20:14:05",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r45",
+                          "setpoint_nm":  102.5
+                      },
+                      {
+                          "scan_key":  "2025-02-12_201403_smps:2:12/02/2025 20:17:14",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r45",
+                          "setpoint_nm":  102.5
+                      },
+                      {
+                          "scan_key":  "2025-02-12_202753_smps:1:12/02/2025 20:27:58",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r47",
+                          "setpoint_nm":  115.4
+                      },
+                      {
+                          "scan_key":  "2025-02-12_202753_smps:2:12/02/2025 20:31:08",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r47",
+                          "setpoint_nm":  115.4
+                      },
+                      {
+                          "scan_key":  "2025-02-12_203508_smps:1:12/02/2025 20:35:11",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r49",
+                          "setpoint_nm":  130
+                      },
+                      {
+                          "scan_key":  "2025-02-12_203508_smps:2:12/02/2025 20:38:22",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r49",
+                          "setpoint_nm":  130
+                      },
+                      {
+                          "scan_key":  "2025-02-12_204158_smps:1:12/02/2025 20:42:02",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r51",
+                          "setpoint_nm":  146.4
+                      },
+                      {
+                          "scan_key":  "2025-02-12_204158_smps:2:12/02/2025 20:45:04",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r51",
+                          "setpoint_nm":  146.4
+                      },
+                      {
+                          "scan_key":  "2025-02-12_204900_smps:1:12/02/2025 20:49:02",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r53",
+                          "setpoint_nm":  164.9
+                      },
+                      {
+                          "scan_key":  "2025-02-12_204900_smps:2:12/02/2025 20:52:14",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r53",
+                          "setpoint_nm":  164.9
+                      },
+                      {
+                          "scan_key":  "2025-02-12_205549_smps:1:12/02/2025 20:55:51",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r55",
+                          "setpoint_nm":  185.7
+                      },
+                      {
+                          "scan_key":  "2025-02-12_205549_smps:2:12/02/2025 20:59:03",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r55",
+                          "setpoint_nm":  185.7
+                      },
+                      {
+                          "scan_key":  "2025-02-12_210424_smps:1:12/02/2025 21:04:26",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r57",
+                          "setpoint_nm":  209.2
+                      },
+                      {
+                          "scan_key":  "2025-02-12_210424_smps:2:12/02/2025 21:07:38",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r57",
+                          "setpoint_nm":  209.2
+                      },
+                      {
+                          "scan_key":  "2025-02-12_211126_smps:1:12/02/2025 21:11:29",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r59",
+                          "setpoint_nm":  235.6
+                      },
+                      {
+                          "scan_key":  "2025-02-12_211126_smps:2:12/02/2025 21:14:35",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r59",
+                          "setpoint_nm":  235.6
+                      },
+                      {
+                          "scan_key":  "2025-02-12_211822_smps:1:12/02/2025 21:18:25",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r61",
+                          "setpoint_nm":  250
+                      },
+                      {
+                          "scan_key":  "2025-02-12_211822_smps:2:12/02/2025 21:21:37",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r61",
+                          "setpoint_nm":  250
+                      },
+                      {
+                          "scan_key":  "2025-02-12_211822_smps:3:12/02/2025 21:24:50",
+                          "step_key":  "2025-02-12:2025-02-12_pfa_et_nit:smps_logsheet:r61",
+                          "setpoint_nm":  250
+                      }
+                  ]
+    },
+    {
+        "key":  "19AUG24_LOWAGGLOM_TANDEM",
+        "day":  "2024-08-19",
+        "condition_id":  "Lo-Aglom",
+        "campaign_id":  "Aug 2024",
+        "scans":  [
+                      {
+                          "scan_key":  "2024-08-19_190018_smps:1:19/08/2024 19:00:21",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r31",
+                          "setpoint_nm":  31.5
+                      },
+                      {
+                          "scan_key":  "2024-08-19_190018_smps:2:19/08/2024 19:04:24",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r31",
+                          "setpoint_nm":  31.5
+                      },
+                      {
+                          "scan_key":  "2024-08-19_190018_smps:3:19/08/2024 19:08:28",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r31",
+                          "setpoint_nm":  31.5
+                      },
+                      {
+                          "scan_key":  "2024-08-19_190018_smps:4:19/08/2024 19:12:32",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r34",
+                          "setpoint_nm":  37
+                      },
+                      {
+                          "scan_key":  "2024-08-19_190018_smps:5:19/08/2024 19:17:45",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r34",
+                          "setpoint_nm":  37
+                      },
+                      {
+                          "scan_key":  "2024-08-19_190018_smps:6:19/08/2024 19:21:49",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r34",
+                          "setpoint_nm":  37
+                      },
+                      {
+                          "scan_key":  "2024-08-19_190018_smps:7:19/08/2024 19:25:53",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r37",
+                          "setpoint_nm":  43.3
+                      },
+                      {
+                          "scan_key":  "2024-08-19_190018_smps:8:19/08/2024 19:29:55",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r37",
+                          "setpoint_nm":  43.3
+                      },
+                      {
+                          "scan_key":  "2024-08-19_190018_smps:9:19/08/2024 19:33:56",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r37",
+                          "setpoint_nm":  43.3
+                      },
+                      {
+                          "scan_key":  "2024-08-19_190018_smps:10:19/08/2024 19:39:56",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r40",
+                          "setpoint_nm":  50.8
+                      },
+                      {
+                          "scan_key":  "2024-08-19_190018_smps:11:19/08/2024 19:44:02",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r40",
+                          "setpoint_nm":  50.8
+                      },
+                      {
+                          "scan_key":  "2024-08-19_190018_smps:12:19/08/2024 19:48:06",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r40",
+                          "setpoint_nm":  50.8
+                      },
+                      {
+                          "scan_key":  "2024-08-19_195449_smps:1:19/08/2024 19:54:53",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r43",
+                          "setpoint_nm":  59.5
+                      },
+                      {
+                          "scan_key":  "2024-08-19_195449_smps:2:19/08/2024 19:58:57",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r43",
+                          "setpoint_nm":  59.5
+                      },
+                      {
+                          "scan_key":  "2024-08-19_195449_smps:3:19/08/2024 20:03:02",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r43",
+                          "setpoint_nm":  59.5
+                      },
+                      {
+                          "scan_key":  "2024-08-19_195449_smps:4:19/08/2024 20:07:07",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r46",
+                          "setpoint_nm":  69.7
+                      },
+                      {
+                          "scan_key":  "2024-08-19_195449_smps:5:19/08/2024 20:11:12",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r46",
+                          "setpoint_nm":  69.7
+                      },
+                      {
+                          "scan_key":  "2024-08-19_195449_smps:6:19/08/2024 20:15:16",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r46",
+                          "setpoint_nm":  69.7
+                      },
+                      {
+                          "scan_key":  "2024-08-19_204309_smps:1:19/08/2024 20:43:12",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r49",
+                          "setpoint_nm":  81.7
+                      },
+                      {
+                          "scan_key":  "2024-08-19_204309_smps:2:19/08/2024 20:47:17",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r49",
+                          "setpoint_nm":  81.7
+                      },
+                      {
+                          "scan_key":  "2024-08-19_204309_smps:3:19/08/2024 20:51:23",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r49",
+                          "setpoint_nm":  81.7
+                      },
+                      {
+                          "scan_key":  "2024-08-19_204309_smps:4:19/08/2024 20:58:11",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r52",
+                          "setpoint_nm":  95.8
+                      },
+                      {
+                          "scan_key":  "2024-08-19_204309_smps:5:19/08/2024 21:02:16",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r52",
+                          "setpoint_nm":  95.8
+                      },
+                      {
+                          "scan_key":  "2024-08-19_204309_smps:6:19/08/2024 21:06:21",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r52",
+                          "setpoint_nm":  95.8
+                      },
+                      {
+                          "scan_key":  "2024-08-19_211132_smps:1:19/08/2024 21:11:36",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r55",
+                          "setpoint_nm":  112.3
+                      },
+                      {
+                          "scan_key":  "2024-08-19_211132_smps:2:19/08/2024 21:15:43",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r55",
+                          "setpoint_nm":  112.3
+                      },
+                      {
+                          "scan_key":  "2024-08-19_211132_smps:3:19/08/2024 21:19:48",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r55",
+                          "setpoint_nm":  112.3
+                      },
+                      {
+                          "scan_key":  "2024-08-19_212526_smps:1:19/08/2024 21:25:29",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r58",
+                          "setpoint_nm":  131.6
+                      },
+                      {
+                          "scan_key":  "2024-08-19_212526_smps:2:19/08/2024 21:29:36",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r58",
+                          "setpoint_nm":  131.6
+                      },
+                      {
+                          "scan_key":  "2024-08-19_212526_smps:3:19/08/2024 21:33:45",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r58",
+                          "setpoint_nm":  131.6
+                      },
+                      {
+                          "scan_key":  "2024-08-19_214004_smps:1:19/08/2024 21:40:07",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r61",
+                          "setpoint_nm":  154.3
+                      },
+                      {
+                          "scan_key":  "2024-08-19_214004_smps:2:19/08/2024 21:44:17",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r61",
+                          "setpoint_nm":  154.3
+                      },
+                      {
+                          "scan_key":  "2024-08-19_214004_smps:3:19/08/2024 21:48:24",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r61",
+                          "setpoint_nm":  154.3
+                      },
+                      {
+                          "scan_key":  "2024-08-19_215841_smps:1:19/08/2024 21:58:43",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r64",
+                          "setpoint_nm":  180.8
+                      },
+                      {
+                          "scan_key":  "2024-08-19_215841_smps:2:19/08/2024 22:02:51",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r64",
+                          "setpoint_nm":  180.8
+                      },
+                      {
+                          "scan_key":  "2024-08-19_215841_smps:3:19/08/2024 22:06:58",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r64",
+                          "setpoint_nm":  180.8
+                      },
+                      {
+                          "scan_key":  "2024-08-19_221858_smps:1:19/08/2024 22:19:01",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r67",
+                          "setpoint_nm":  211.9
+                      },
+                      {
+                          "scan_key":  "2024-08-19_221858_smps:2:19/08/2024 22:23:08",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r67",
+                          "setpoint_nm":  211.9
+                      },
+                      {
+                          "scan_key":  "2024-08-19_221858_smps:3:19/08/2024 22:27:16",
+                          "step_key":  "2024-08-19:2024-08-19_pfa_et_nit:smps_logsheet:r67",
+                          "setpoint_nm":  211.9
+                      }
+                  ]
+    },
+    {
+        "key":  "20AUG24_LOWAGGLOM_TANDEM",
+        "day":  "2024-08-20",
+        "condition_id":  "Lo-Aglom",
+        "campaign_id":  "Aug 2024",
+        "scans":  [
+                      {
+                          "scan_key":  "2024-08-20_133417_smps:1:20/08/2024 13:34:20",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r31",
+                          "setpoint_nm":  29.1305289929188
+                      },
+                      {
+                          "scan_key":  "2024-08-20_133417_smps:2:20/08/2024 13:38:25",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r31",
+                          "setpoint_nm":  29.1305289929188
+                      },
+                      {
+                          "scan_key":  "2024-08-20_133417_smps:3:20/08/2024 13:42:27",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r31",
+                          "setpoint_nm":  29.1305289929188
+                      },
+                      {
+                          "scan_key":  "2024-08-20_133417_smps:4:20/08/2024 13:46:31",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r34",
+                          "setpoint_nm":  34.1353359397085
+                      },
+                      {
+                          "scan_key":  "2024-08-20_133417_smps:5:20/08/2024 13:50:36",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r34",
+                          "setpoint_nm":  34.1353359397085
+                      },
+                      {
+                          "scan_key":  "2024-08-20_133417_smps:6:20/08/2024 13:54:41",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r34",
+                          "setpoint_nm":  34.1353359397085
+                      },
+                      {
+                          "scan_key":  "2024-08-20_133417_smps:7:20/08/2024 13:58:45",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r37",
+                          "setpoint_nm":  40
+                      },
+                      {
+                          "scan_key":  "2024-08-20_133417_smps:8:20/08/2024 14:02:49",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r37",
+                          "setpoint_nm":  40
+                      },
+                      {
+                          "scan_key":  "2024-08-20_133417_smps:9:20/08/2024 14:06:53",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r37",
+                          "setpoint_nm":  40
+                      },
+                      {
+                          "scan_key":  "2024-08-20_141312_smps:1:20/08/2024 14:13:15",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r40",
+                          "setpoint_nm":  46.9
+                      },
+                      {
+                          "scan_key":  "2024-08-20_141312_smps:2:20/08/2024 14:17:25",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r40",
+                          "setpoint_nm":  46.9
+                      },
+                      {
+                          "scan_key":  "2024-08-20_141312_smps:3:20/08/2024 14:21:28",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r40",
+                          "setpoint_nm":  46.9
+                      },
+                      {
+                          "scan_key":  "2024-08-20_141312_smps:4:20/08/2024 14:25:35",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r43",
+                          "setpoint_nm":  55
+                      },
+                      {
+                          "scan_key":  "2024-08-20_141312_smps:5:20/08/2024 14:29:38",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r43",
+                          "setpoint_nm":  55
+                      },
+                      {
+                          "scan_key":  "2024-08-20_141312_smps:6:20/08/2024 14:33:47",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r43",
+                          "setpoint_nm":  55
+                      },
+                      {
+                          "scan_key":  "2024-08-20_145039_smps:1:20/08/2024 14:50:41",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r46",
+                          "setpoint_nm":  64.4
+                      },
+                      {
+                          "scan_key":  "2024-08-20_145039_smps:2:20/08/2024 14:54:46",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r46",
+                          "setpoint_nm":  64.4
+                      },
+                      {
+                          "scan_key":  "2024-08-20_145039_smps:3:20/08/2024 14:58:50",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r46",
+                          "setpoint_nm":  64.4
+                      },
+                      {
+                          "scan_key":  "2024-08-20_150406_smps:1:20/08/2024 15:04:09",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r49",
+                          "setpoint_nm":  75.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_150406_smps:2:20/08/2024 15:08:15",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r49",
+                          "setpoint_nm":  75.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_150406_smps:3:20/08/2024 15:12:20",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r49",
+                          "setpoint_nm":  75.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_151851_smps:1:20/08/2024 15:18:54",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r52",
+                          "setpoint_nm":  88.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_151851_smps:2:20/08/2024 15:22:59",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r52",
+                          "setpoint_nm":  88.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_151851_smps:3:20/08/2024 15:27:01",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r52",
+                          "setpoint_nm":  88.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_153447_smps:1:20/08/2024 15:34:50",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r55",
+                          "setpoint_nm":  103.7
+                      },
+                      {
+                          "scan_key":  "2024-08-20_153447_smps:2:20/08/2024 15:38:57",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r55",
+                          "setpoint_nm":  103.7
+                      },
+                      {
+                          "scan_key":  "2024-08-20_153447_smps:3:20/08/2024 15:43:03",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r55",
+                          "setpoint_nm":  103.7
+                      },
+                      {
+                          "scan_key":  "2024-08-20_154754_smps:1:20/08/2024 15:47:57",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r58",
+                          "setpoint_nm":  121.6
+                      },
+                      {
+                          "scan_key":  "2024-08-20_154754_smps:2:20/08/2024 15:52:03",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r58",
+                          "setpoint_nm":  121.6
+                      },
+                      {
+                          "scan_key":  "2024-08-20_154754_smps:3:20/08/2024 15:56:10",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r58",
+                          "setpoint_nm":  121.6
+                      },
+                      {
+                          "scan_key":  "2024-08-20_154754_smps:10:20/08/2024 16:24:58",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r61",
+                          "setpoint_nm":  142.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_154754_smps:4:20/08/2024 16:00:19",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r61",
+                          "setpoint_nm":  142.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_154754_smps:5:20/08/2024 16:04:26",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r61",
+                          "setpoint_nm":  142.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_154754_smps:6:20/08/2024 16:08:33",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r61",
+                          "setpoint_nm":  142.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_154754_smps:7:20/08/2024 16:12:39",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r61",
+                          "setpoint_nm":  142.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_154754_smps:8:20/08/2024 16:16:46",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r61",
+                          "setpoint_nm":  142.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_154754_smps:9:20/08/2024 16:20:52",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r61",
+                          "setpoint_nm":  142.5
+                      },
+                      {
+                          "scan_key":  "2024-08-20_164029_smps:1:20/08/2024 16:43:40",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r68",
+                          "setpoint_nm":  167
+                      },
+                      {
+                          "scan_key":  "2024-08-20_164029_smps:2:20/08/2024 16:47:46",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r68",
+                          "setpoint_nm":  167
+                      },
+                      {
+                          "scan_key":  "2024-08-20_164029_smps:3:20/08/2024 16:51:54",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r68",
+                          "setpoint_nm":  167
+                      },
+                      {
+                          "scan_key":  "2024-08-20_164029_smps:4:20/08/2024 17:00:01",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r71",
+                          "setpoint_nm":  195.8
+                      },
+                      {
+                          "scan_key":  "2024-08-20_164029_smps:5:20/08/2024 17:04:09",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r71",
+                          "setpoint_nm":  195.8
+                      },
+                      {
+                          "scan_key":  "2024-08-20_164029_smps:6:20/08/2024 17:08:16",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r71",
+                          "setpoint_nm":  195.8
+                      },
+                      {
+                          "scan_key":  "2024-08-20_171355_smps:1:20/08/2024 17:13:57",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r74",
+                          "setpoint_nm":  229.4
+                      },
+                      {
+                          "scan_key":  "2024-08-20_171355_smps:2:20/08/2024 17:18:04",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r74",
+                          "setpoint_nm":  229.4
+                      },
+                      {
+                          "scan_key":  "2024-08-20_171355_smps:3:20/08/2024 17:22:14",
+                          "step_key":  "2024-08-20:2024-08-20_pfa_et_nit:smps_logsheet_lal:r74",
+                          "setpoint_nm":  229.4
+                      }
+                  ]
+    },
+    {
+        "key":  "26JUL24_LOWAGGLOM_TANDEM",
+        "day":  "2024-07-26",
+        "condition_id":  "Lo-Aglom",
+        "campaign_id":  "Jul 2024",
+        "scans":  [
+                      {
+                          "scan_key":  "2024-07-26_145658_smps:1:26/07/2024 14:57:01",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r29",
+                          "setpoint_nm":  40
+                      },
+                      {
+                          "scan_key":  "2024-07-26_145658_smps:2:26/07/2024 15:01:04",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r29",
+                          "setpoint_nm":  40
+                      },
+                      {
+                          "scan_key":  "2024-07-26_145658_smps:3:26/07/2024 15:05:07",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r29",
+                          "setpoint_nm":  40
+                      },
+                      {
+                          "scan_key":  "2024-07-26_150958_smps:1:26/07/2024 15:10:03",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r32",
+                          "setpoint_nm":  46.9
+                      },
+                      {
+                          "scan_key":  "2024-07-26_150958_smps:2:26/07/2024 15:14:08",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r32",
+                          "setpoint_nm":  46.9
+                      },
+                      {
+                          "scan_key":  "2024-07-26_150958_smps:3:26/07/2024 15:18:13",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r32",
+                          "setpoint_nm":  46.9
+                      },
+                      {
+                          "scan_key":  "2024-07-26_152713_smps:1:26/07/2024 15:27:46",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r35",
+                          "setpoint_nm":  55
+                      },
+                      {
+                          "scan_key":  "2024-07-26_152713_smps:2:26/07/2024 15:31:50",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r35",
+                          "setpoint_nm":  55
+                      },
+                      {
+                          "scan_key":  "2024-07-26_152713_smps:3:26/07/2024 15:35:56",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r35",
+                          "setpoint_nm":  55
+                      },
+                      {
+                          "scan_key":  "2024-07-26_154158_smps:1:26/07/2024 15:42:02",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r38",
+                          "setpoint_nm":  64.4
+                      },
+                      {
+                          "scan_key":  "2024-07-26_154158_smps:2:26/07/2024 15:46:06",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r38",
+                          "setpoint_nm":  64.4
+                      },
+                      {
+                          "scan_key":  "2024-07-26_154158_smps:3:26/07/2024 15:50:10",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r38",
+                          "setpoint_nm":  64.4
+                      },
+                      {
+                          "scan_key":  "2024-07-26_155951_smps:1:26/07/2024 16:00:25",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r41",
+                          "setpoint_nm":  75.5
+                      },
+                      {
+                          "scan_key":  "2024-07-26_155951_smps:2:26/07/2024 16:04:30",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r41",
+                          "setpoint_nm":  75.5
+                      },
+                      {
+                          "scan_key":  "2024-07-26_155951_smps:3:26/07/2024 16:08:35",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r41",
+                          "setpoint_nm":  75.5
+                      },
+                      {
+                          "scan_key":  "2024-07-26_162402_smps:1:26/07/2024 16:24:04",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r44",
+                          "setpoint_nm":  88.5
+                      },
+                      {
+                          "scan_key":  "2024-07-26_162402_smps:2:26/07/2024 16:28:10",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r44",
+                          "setpoint_nm":  88.5
+                      },
+                      {
+                          "scan_key":  "2024-07-26_162402_smps:3:26/07/2024 16:32:16",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r44",
+                          "setpoint_nm":  88.5
+                      },
+                      {
+                          "scan_key":  "2024-07-26_163752_smps:1:26/07/2024 16:37:55",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r47",
+                          "setpoint_nm":  103.7
+                      },
+                      {
+                          "scan_key":  "2024-07-26_163752_smps:2:26/07/2024 16:42:00",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r47",
+                          "setpoint_nm":  103.7
+                      },
+                      {
+                          "scan_key":  "2024-07-26_163752_smps:3:26/07/2024 16:46:03",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r47",
+                          "setpoint_nm":  103.7
+                      },
+                      {
+                          "scan_key":  "2024-07-26_165312_smps:1:26/07/2024 16:53:18",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r50",
+                          "setpoint_nm":  121.6
+                      },
+                      {
+                          "scan_key":  "2024-07-26_165312_smps:2:26/07/2024 16:57:23",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r50",
+                          "setpoint_nm":  121.6
+                      },
+                      {
+                          "scan_key":  "2024-07-26_165312_smps:3:26/07/2024 17:01:29",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r50",
+                          "setpoint_nm":  121.6
+                      },
+                      {
+                          "scan_key":  "2024-07-26_172010_smps:1:26/07/2024 17:20:19",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r53",
+                          "setpoint_nm":  142.5
+                      },
+                      {
+                          "scan_key":  "2024-07-26_172010_smps:2:26/07/2024 17:24:31",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r53",
+                          "setpoint_nm":  142.5
+                      },
+                      {
+                          "scan_key":  "2024-07-26_172010_smps:3:26/07/2024 17:28:39",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r53",
+                          "setpoint_nm":  142.5
+                      },
+                      {
+                          "scan_key":  "2024-07-26_173932_smps:1:26/07/2024 17:39:37",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r56",
+                          "setpoint_nm":  167
+                      },
+                      {
+                          "scan_key":  "2024-07-26_173932_smps:2:26/07/2024 17:43:44",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r56",
+                          "setpoint_nm":  167
+                      },
+                      {
+                          "scan_key":  "2024-07-26_173932_smps:3:26/07/2024 17:47:51",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r56",
+                          "setpoint_nm":  167
+                      },
+                      {
+                          "scan_key":  "2024-07-26_175552_smps:1:26/07/2024 17:55:55",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r59",
+                          "setpoint_nm":  195.8
+                      },
+                      {
+                          "scan_key":  "2024-07-26_175552_smps:2:26/07/2024 17:59:56",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r59",
+                          "setpoint_nm":  195.8
+                      },
+                      {
+                          "scan_key":  "2024-07-26_175552_smps:3:26/07/2024 18:04:05",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r59",
+                          "setpoint_nm":  195.8
+                      },
+                      {
+                          "scan_key":  "2024-07-26_181354_smps:1:26/07/2024 18:13:59",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r62",
+                          "setpoint_nm":  229.4
+                      },
+                      {
+                          "scan_key":  "2024-07-26_181354_smps:2:26/07/2024 18:18:07",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r62",
+                          "setpoint_nm":  229.4
+                      },
+                      {
+                          "scan_key":  "2024-07-26_181354_smps:3:26/07/2024 18:22:15",
+                          "step_key":  "2024-07-26:2024-07-26_pfa_et_nit:smps_logsheet:r62",
+                          "setpoint_nm":  229.4
+                      }
+                  ]
+    }
+]

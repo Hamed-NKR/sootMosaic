@@ -150,6 +150,56 @@ end
     end
 
     function covariance_file()
+        % Shared coordinates preserve covariance across the whole integral
+        root = [0.02 0 0; -0.3 0.2 0; 0.01 -0.02 0.005];
+        stored = struct('covariance', root*root');
+        file = fullfile(folder, 'correlated_covariance.mat');
+        save(file, '-struct', 'stored');
+        c = set_k(base, 'data_file', file);
+        grid = INV.Grid({[30 100 300 800]});
+        d = grid.elements(:);
+        [factor, ~, inside, ~, provenance] = INV.CALIB_K(d*1e-9, c);
+        j = jacobian_rows(d)./factor;
+        j(~inside, :) = 2*j(~inside, :);
+        basis = provenance.relative_parameter_basis;
+        near(basis*basis', j*stored.covariance*j', 1e-10);
+        relation = struct('form', 'conditional', 'da_nm', 100, ...
+            'temperature_k', 296.15, 'pressure_pa', 101325, ...
+            'calibrated_1', false);
+        result = INV.MASS(grid, [1; 2; 3; 4], relation, c);
+        gradient = -result.cell_mass_ugm3'*j;
+        near(result.u_calibration_ugm3^2, ...
+            gradient*stored.covariance*gradient', 1e-10);
+        check(numel(result.calibration_sensitivity_ugm3) == 3, ...
+            'Three shared parameter coordinates enter the integral.');
+        nominal = INV.MASS(grid, [1; 2; 3; 4], relation, base);
+        near(result.mass_ugm3, nominal.mass_ugm3, 1e-14);
+        check(abs(result.u_calibration_ugm3 - ...
+            sum(result.cell_mass_ugm3.*result.k_u_rel)) > ...
+            1e-6*result.u_calibration_ugm3, ...
+            'Integrated covariance differs from summed marginal uncertainties.');
+        sizes = [80; 160; 320];
+        points = struct([]);
+        gradients = zeros(3);
+        for index = 1:3
+            relation.da_nm = sizes(index);
+            one = INV.MASS(grid, [1; 2; 3; 4], relation, c);
+            points(index).da_nm = sizes(index);
+            points(index).mean_mass_kg = one.mean_particle_mass_kg;
+            points(index).calibration_sensitivity_kg = ...
+                one.mean_calibration_sensitivity_kg;
+            points(index).alternative_mass_kg = one.mean_particle_mass_kg;
+            points(index).sweep = 'synthetic';
+            gradients(index, :) = -one.cell_mass_ugm3'*j/1e15/one.N_cm3_inv;
+        end
+        fitted = INV.MASS(grid, [1; 2; 3; 4], ...
+            struct('form', 'setpoint_mean', 'points', points), c);
+        design = [ones(3, 1), log(sizes/100)];
+        output_design = [ones(4, 1), log(d/100)];
+        gradient = fitted.cell_mass_ugm3'*output_design * ...
+            (design\(gradients./[points.mean_mass_kg]'));
+        near(fitted.u_calibration_ugm3^2, ...
+            gradient*stored.covariance*gradient', 1e-10);
         stored = struct('covariance', diag([1e-4 0 0]));
         file = fullfile(folder, 'covariance.mat');
         save(file, '-struct', 'stored');

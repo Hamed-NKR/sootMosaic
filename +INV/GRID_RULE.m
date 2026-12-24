@@ -15,7 +15,10 @@ function [grid, info] = GRID_RULE(obs, cfg, rho_kg_m3, draw, ...
 %         ...one vector or a cell with one vector per observation
 %     opts: Optional structure. coordinates is da_dm (default) for a grid...
 %         ...in [da dm] (nm) or rho_dm for a grid in [rho dm] with rho in...
-%         ...kg/m3 and dm in nm
+%         ...kg/m3 and dm in nm. cover_window true adds cells at the...
+%         ...support spacing down to and up to the recorded scan window...
+%         ...where the support ends inside it, as for a record whose first...
+%         ...bins are left out of its voltage history (default false)
 % Outputs:
 %     grid: Log grid (nm), or partial 2D grid with density bounds. Several...
 %         ...scans give the union of their mobility supports on one lattice
@@ -40,6 +43,14 @@ function [grid, info] = GRID_RULE(obs, cfg, rho_kg_m3, draw, ...
 if nargin < 4, draw = struct(); end
 if nargin < 5, aac_setpoints_m = []; end
 if nargin < 6, opts = struct(); end
+cover = false;
+if isstruct(opts) && isscalar(opts) && isfield(opts, 'cover_window')
+    cover = opts.cover_window;
+    opts = rmfield(opts, 'cover_window');
+    if ~islogical(cover) || ~isscalar(cover)
+        fail('Options', 'cover_window must be a logical scalar.');
+    end
+end
 opts = kernel_options(opts, {'coordinates'}, 'GRID_RULE');
 many = iscell(obs);
 if ~many, obs = {obs}; cfg = {cfg}; end
@@ -66,7 +77,7 @@ for i = 1:n
     one = draw(1);
     if ~isscalar(draw), one = draw(i); end
     [singles{i}, cores{i}, cs{i}, draws{i}] = mobility_support( ...
-        obs{i}, cfg{i}, rho_kg_m3, one, two_d);
+        obs{i}, cfg{i}, rho_kg_m3, one, two_d, cover);
     if isempty(aac_setpoints_m{i}) == two_d
         fail('AACRange', 'Every observation needs setpoints, or none.');
     end
@@ -92,7 +103,7 @@ if n > 1, info.scans = cores; end
 end
 
 function [grid, core, c, physical_draw] = mobility_support(obs, cfg, ...
-        rho_kg_m3, draw, two_d)
+        rho_kg_m3, draw, two_d, cover)
 % Mobility support of one scan from its expected-count kernel columns
 require_recorded(cfg, {'instruments.impactor_nozzle_cm', ...
     'instruments.impactor_flow_lpm', 'scan.impactor_d50_nm', ...
@@ -222,6 +233,11 @@ for attempt = 1:12
 end
 if ~resolved, fail('SupportSearch', 'Support did not close within the search range.'); end
 selected = first-1:last+1;
+if cover
+    % Cells of the candidate lattice down to and up to the window edges (nm)
+    selected = min(selected(1), find(centers <= window(1)*1e9, 1, 'last')): ...
+        max(selected(end), find(centers >= window(2)*1e9, 1, 'first'));
+end
 grid = INV.Grid({centers(selected)});
 support_nm = centers([first, last]);
 case_grids = cell(numel(cases), 1);

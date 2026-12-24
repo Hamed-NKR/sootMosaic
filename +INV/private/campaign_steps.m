@@ -21,12 +21,23 @@ function [sweeps, info, details] = campaign_steps(config_path, cfg, model, optio
 %         ...complete record is listed with its reason and no export is read...
 %         ...(default true). With failed set to keep a scan whose row or...
 %         ...record cannot be read into an observation stays in its sweep on...
-%         ...route A without observation and configuration, with a fixed...
+%         ...route A with readable counts and no configuration, with a fixed...
 %         ...reason as its flag, and with stop such an error ends the reading...
-%         ...(default). With keep, bracket failures retain the observations...
+%         ...(default). With keep, a record the table calls incomplete keeps...
+%         ...its readable counts the same way with record_incomplete as its...
+%         ...flag and is not counted as a failed scan. With stop, such a...
+%         ...record without an export keeps its readable counts and the flag...
+%         ...record_incomplete beside the route and reason of its row, and...
+%         ...its time stays out of the sweep. With keep, bracket...
+%         ...failures retain the observations...
 %         ...with bracket_failed and the reason. Successful record reads...
 %         ...remain available after a failed batch. Differing bracket lists...
-%         ...retain observations with bracket_failed under either policy
+%         ...retain observations with bracket_failed under either policy....
+%         ...With masses true the export of a fallback scan is read for...
+%         ...its masses alone. Under soot_fit without the software...
+%         ...efficiency array its channels then stay as exported with the...
+%         ...flag efficiency_as_exported, since only the efficiency...
+%         ...replacement needs that array (default false)
 % Outputs:
 %     sweeps: Structure array in the sweep contract of main_inv_tandem,...
 %         ...with key, condition_id, campaign_id, day, use, trend_per_s,...
@@ -55,8 +66,8 @@ function [sweeps, info, details] = campaign_steps(config_path, cfg, model, optio
 %         ...kind, sweep or bracket. With dma_scan.tee_length_cm alone it...
 %         ...adds dma_to_tee and tee_to_counter from its recorded tube...
 %         ...length and its flows
-%     details: Failure rows with full messages, returned only in memory....
-%         ...info.diagnostics holds the same rows without their messages
+%     details: Data failure rows with fixed reasons and empty message...
+%         ...fields. info.diagnostics omits the message fields
 % ----------------------------------------------------------------------- %
 % Method: Sweeps are assembled from the recorded identities of the table...
 %     ...(sweep key, block, step order, disposition), never from the...
@@ -88,6 +99,7 @@ check_identities(rows, every);
 n = numel(rows);
 plan = struct('disposition', cell(n, 1), 'route', '', 'reason', '');
 broken = cell(n, 1);
+declared = cell(n, 1);
 keep = strcmp(options.failed, 'keep');
 for k = 1:n
     try
@@ -108,7 +120,7 @@ for s = 1:numel(keys)
     if numel(unique({mine.bracketing_scan_keys})) > 1
         named{s} = {};
         bracket_flags{s} = {'bracket_failed bracket_mismatch'};
-        err = struct('identifier', '', 'message', ...
+        err = MException('sootMosaic:campaign_steps:Brackets', ...
             'The rows of the sweep name different bracketing scans.');
         details(end+1) = failure_detail(err, 'bracket', keys{s});
         continue
@@ -134,6 +146,27 @@ if keep
     [records, databases, broken, bracket_broken, caught] = read_kept( ...
         rows, read_brackets, plan, cfg, broken);
     details = [details, caught];
+    for k = 1:numel(rows)+numel(read_brackets)
+        if k <= numel(rows), row = rows(k);
+        else, row = read_brackets(k-numel(rows)); end
+        key = record_key(row.db_file_sha256, str2double(row.db_record_id));
+        if ~isKey(records, key), continue; end
+        record = records(key);
+        if ~isfield(record, 'failure_detail'), continue; end
+        detail = record.failure_detail;
+        % A record the table calls incomplete retains its counts and flag...
+            % ...and is no failed read
+        if k <= numel(rows) && strcmp(detail.reason, 'record_incomplete') && ...
+                ~flag(row.raw_arrays_complete, 'raw_arrays_complete')
+            declared{k} = detail.reason;
+            continue
+        end
+        detail.scan_key = row.scan_key;
+        detail.message = '';
+        details(end+1) = detail;
+        if k <= numel(rows), broken{k} = detail.reason;
+        else, bracket_broken{k-numel(rows)} = detail.reason; end
+    end
 else
     [records, databases] = read_databases(rows, read_brackets, plan, cfg);
     bracket_broken = cell(size(read_brackets));
@@ -173,20 +206,24 @@ for s = 1:numel(keys)
     stamps = NaT(1, numel(ids), 'TimeZone', 'UTC');
     for j = 1:numel(ids)
         text = broken{ids(j)};
-        if isempty(text)
+        if isempty(text) && isempty(declared{ids(j)})
             try
                 [one, stamps(j), used, geometry{ids(j)}] = resolve_scan( ...
-                    rows(ids(j)), plan(ids(j)), records, config_path, cfg);
+                    rows(ids(j)), plan(ids(j)), records, config_path, cfg, ...
+                    options.masses);
             catch err
                 if ~keep, rethrow(err); end
-                details(end+1) = failure_detail(err, 'scan', rows(ids(j)).scan_key);
+                detail = failure_detail(err, 'scan', rows(ids(j)).scan_key, true);
+                detail.message = '';
+                details(end+1) = detail;
                 text = details(end).reason;
             end
         end
+        broken{ids(j)} = text;
+        if isempty(text), text = declared{ids(j)}; end
         if ~isempty(text)
-            broken{ids(j)} = text;
-            % The bare scan of a row without a route, kept as a measured one....
-                % ...A step order that is no number is missing
+            % Retain readable counts without assigning a reduction...
+                % ...configuration
             bare = plan(ids(j));
             bare.route = '';
             row = rows(ids(j));
@@ -195,8 +232,18 @@ for s = 1:numel(keys)
             one.step_order = str2double(rows(ids(j)).step_order);
             one.route = 'A';
             one.flags = {text};
+            [one, stamp] = retained_counts(one, row, records, cfg, text);
+            if ~isnat(stamp), stamps(j) = stamp; end
             plan(ids(j)).route = one.route;
             plan(ids(j)).reason = text;
+        elseif ~keep && isempty(one.observation) && ...
+                incomplete_record(rows(ids(j)), records)
+            % Under the stop policy a record the table calls incomplete...
+                % ...keeps its readable counts and flag beside the route and...
+                % ...reason of its row, and its time stays out of the sweep
+            one.flags{end+1} = 'record_incomplete';
+            one = retained_counts(one, rows(ids(j)), records, cfg, ...
+                'record_incomplete');
         end
         one.flags = [one.flags, bracket_flags{s}];
         exports = [exports, used]; %#ok<AGROW>
@@ -333,7 +380,7 @@ needed = {'tandem_run_key', 'disposition', 'step_order', 'run_use', ...
     'condition_id', 'campaign_id', 'day', 'block_key', 'aac_setpoint_nm', ...
     'aac_sheath_flow_lpm', 'aac_aerosol_flow_lpm', 'scan_key', ...
     'scan_number', 'link_result', 'db_file_sha256', ...
-    'db_record_id', 'raw_arrays_complete', 'route_a_eligible', ...
+    'db_record_id', 'route_a_eligible', ...
     'export_file', 'export_sha256', 'export_mcc_on', 'counting_flow_lpm', ...
     'dilution_factor_ratio', 'cpc_detector_mode', 'bracketing_scan_keys'};
 absent = needed(~ismember(needed, names));
@@ -354,6 +401,19 @@ for k = 2:numel(lines)
     values(k-1, :) = row;
 end
 rows = cell2struct(values, names, 2)';
+% Defaulting the optional completeness claim for linked records
+if ~isfield(rows, 'raw_arrays_complete')
+    [rows.raw_arrays_complete] = deal('');
+end
+for k = 1:numel(rows)
+    if isempty(strtrim(rows(k).raw_arrays_complete))
+        rows(k).raw_arrays_complete = 'false';
+        if strcmp(rows(k).link_result, 'linked') && ...
+                ~isempty(strtrim(rows(k).db_record_id))
+            rows(k).raw_arrays_complete = 'true';
+        end
+    end
+end
 end
 
 function row = csv_row(line)
@@ -476,12 +536,13 @@ end
 % ---------------------------------------------------------------------- %
 % Database records
 
-function [records, databases] = read_databases(rows, brackets, plan, cfg)
+function [records, databases] = read_databases(rows, brackets, plan, cfg, keep)
 % Complete records of every database the table names, keyed by database...
     % ...digest and record id. Each listed database is matched by its...
     % ...SHA-256 before it is read. A record the table calls complete must...
     % ...be complete in the database, and a record it calls incomplete...
-    % ...must not be
+    % ...must not be. Retained failures carry their readable counts
+if nargin < 5, keep = false; end
 if ~strcmp(cfg.inputs.database_reader, 'sqlite')
     fail('Database', ['A campaign run reads database files, which are ' ...
         'matched by their digest. Set inputs.database_reader to sqlite.']);
@@ -493,7 +554,7 @@ end
 digests = cell(size(listed));
 for k = 1:numel(listed)
     if ~isfile(listed{k})
-        fail('Database', ['The database ' file_name(listed{k}) ' does not exist.']);
+        fail('DatabaseMissing', ['The database ' file_name(listed{k}) ' does not exist.']);
     end
     digests{k} = UTILS.FILE_SHA256(listed{k});
 end
@@ -508,25 +569,46 @@ end
 wanted = [rows(strcmp({plan.route}, 'A')), rows(linked & ~claimed), brackets(:)'];
 complete = [true(1, nnz(strcmp({plan.route}, 'A'))), ...
     false(1, nnz(linked & ~claimed)), true(1, numel(brackets))];
+% A fallback scan takes its export, so its incomplete record is no failure
+exported = [false(1, nnz(strcmp({plan.route}, 'A'))), ...
+    strcmp({plan(linked & ~claimed).route}, 'B'), false(1, numel(brackets))];
 records = containers.Map('KeyType', 'char', 'ValueType', 'any');
 databases = struct('name', {}, 'sha256', {});
 names = unique(lower({wanted.db_file_sha256}), 'stable');
 for d = 1:numel(names)
     hit = find(strcmpi(digests, names{d}), 1);
     if isempty(hit)
-        fail('Database', ['No database of inputs.databases has the digest ' ...
+        fail('DatabaseMissing', ['No database of inputs.databases has the digest ' ...
             'the campaign table names.']);
     end
     mine = strcmpi({wanted.db_file_sha256}, names{d});
     ids = cellfun(@(x) integer(x, 'db_record_id'), {wanted(mine).db_record_id});
     reader = cfg;
     reader.inputs.record_ids = unique(ids);
-    result = INV.READ_SMPS_DB(listed{hit}, reader);
+    result = INV.READ_SMPS_DB(listed{hit}, reader, keep);
     found = cellfun(@(x) x.record_id, result.scans);
     state = complete(mine);
+    fallback = exported(mine);
     scans = wanted(mine);
     for k = 1:numel(ids)
         at = find(found == ids(k), 1);
+        excluded = find([result.excluded.record_id] == ids(k), 1);
+        % A failed record is kept with its counts where the reading keeps...
+            % ...failures, and otherwise where the table calls it incomplete
+        if (keep || ~state(k)) && ~fallback(k) && isempty(at) && ...
+                ~isempty(excluded) && ~isempty(result.excluded(excluded).scan)
+            record = result.excluded(excluded).scan;
+            if ~isfield(record, 'failure_detail')
+                reason = 'record_incomplete';
+                if any(strcmp(record.flags, 'record_invalid'))
+                    reason = 'record_invalid';
+                end
+                record.failure_detail = struct('stage', 'database_scan', ...
+                    'scan_key', scans(k).scan_key, 'reason', reason);
+            end
+            records(record_key(names{d}, ids(k))) = record;
+            continue
+        end
         if state(k) && isempty(at)
             fail('Record', sprintf(['The record %d of the scan %s is not a ' ...
                 'complete valid record in its database.'], ids(k), ...
@@ -552,7 +634,7 @@ good = cellfun(@isempty, broken);
 bracket_broken = cell(size(brackets));
 details = struct('stage', {}, 'scan_key', {}, 'reason', {}, 'message', {});
 try
-    [records, databases] = read_databases(rows(good), brackets, plan(good), cfg);
+    [records, databases] = read_databases(rows(good), brackets, plan(good), cfg, true);
     return
 catch err
     details(end+1) = failure_detail(err, 'database_batch', '');
@@ -586,9 +668,9 @@ for j = 1:numel(ids)+numel(brackets)
             ~cellfun(@isempty, digests), 1);
         reader.inputs.databases = listed(hit);
         if j <= numel(ids)
-            [one, sources] = read_databases(row, brackets([]), plan(k), reader);
+            [one, sources] = read_databases(row, brackets([]), plan(k), reader, true);
         else
-            [one, sources] = read_databases(rows([]), row, plan([]), reader);
+            [one, sources] = read_databases(rows([]), row, plan([]), reader, true);
         end
         for key = keys(one)
             records(key{1}) = one(key{1});
@@ -612,6 +694,39 @@ end
 function key = record_key(digest, id)
 % Key of one record, the database digest and the record id
 key = sprintf('%s:%d', lower(digest), id);
+end
+
+function yes = incomplete_record(row, records)
+% True for a row the table calls incomplete whose record was read with...
+    % ...the reason record_incomplete
+yes = false;
+if flag(row.raw_arrays_complete, 'raw_arrays_complete'), return; end
+key = record_key(row.db_file_sha256, str2double(row.db_record_id));
+if ~isKey(records, key), return; end
+record = records(key);
+yes = isfield(record, 'failure_detail') && ...
+    strcmp(record.failure_detail.reason, 'record_incomplete');
+end
+
+function [one, stamp] = retained_counts(one, row, records, cfg, text)
+% Readable counts of the record of a row in the observation of its scan,...
+    % ...with the reason text as their flag and the recorded day. stamp is...
+    % ...the record time, NaT without a record
+stamp = NaT('TimeZone', 'UTC');
+key = record_key(row.db_file_sha256, str2double(row.db_record_id));
+if ~isKey(records, key), return; end
+record = records(key);
+counts = record.channels.values;
+one.observation = struct('values', counts, ...
+    'record_bins', (1:numel(counts))', 'recorded_day', '', ...
+    'flags', {{text}});
+stamp = record.timestamp;
+if ~isnat(stamp)
+    local = stamp;
+    local.TimeZone = cfg.campaigns.time_zone;
+    one.observation.recorded_day = ...
+        char(datetime(local, 'Format', 'yyyy-MM-dd'));
+end
 end
 
 function check_chronology(rows, plan, records)
@@ -649,8 +764,10 @@ end
 % Scans
 
 function [scan, stamp, used, geometry] = resolve_scan(row, p, records, ...
-        config_path, cfg)
-% One scan of a sweep with its observation and its resolved configuration
+        config_path, cfg, masses)
+% One scan of a sweep with its observation and its resolved configuration....
+    % ...With masses true a fallback export is read for its masses alone
+if nargin < 6, masses = false; end
 scan = struct('scan_key', row.scan_key, 'step_key', row.block_key, ...
     'step_order', integer(row.step_order, 'step_order'), 'setpoint_nm', NaN, ...
     'disposition', p.disposition, 'time_s', NaN, 'detector_mode', '', ...
@@ -693,14 +810,14 @@ else
     end
     one = result.scans{at};
     scan.dilution = dilution_factors(row, one.data);
-    [data, scan.flags, links] = state_stand_ins(one.data);
+    [data, scan.flags, links] = prepare_scan(one);
     [campaign, sources] = campaign_values(row, cfg);
     data = followed_flows(data, links, scan.flags, campaign, cfg);
     scan.config = UTILS.LOAD_MAIN_INV_CONFIG(config_path, data, campaign);
     scan.config.stand_ins = links;
     scan.flags = [scan.flags, sources];
     one.campaign_dilution_factor = scan.dilution.total;
-    scan.export = INV.OBSERVATION(one, scan.config);
+    scan.export = export_observation(one, scan.config, masses);
     if scan.export.mcc_on
         fail('Export', ['The export of the scan ' row.scan_key ...
             ' has the multiple charge correction on.']);
@@ -711,6 +828,27 @@ if isfield(scan.config.scan, 'cpc_detector_mode') && ...
         ~isempty(scan.config.scan.cpc_detector_mode)
     scan.detector_mode = char(scan.config.scan.cpc_detector_mode);
 end
+end
+
+function obs = export_observation(one, c, masses)
+% Observation of a fallback export. Under soot_fit the observation carries...
+    % ...the channels with the counter efficiency of CPC_EFF, which needs...
+    % ...the efficiency array of the instrument software. An export read...
+    % ...for its masses alone without that array keeps its channels as...
+    % ...exported, with the software array, and the flag...
+    % ...efficiency_as_exported. The replacement is the only use of the...
+    % ...counter model on an export, so the reading leaves out only that step
+absent = masses && isfield(c, 'cpc') && ...
+    strcmp(c.cpc.efficiency_model, 'soot_fit') && ...
+    isempty(c.observation.route_b_software_efficiency_file);
+if ~absent
+    obs = INV.OBSERVATION(one, c);
+    return
+end
+reading = c;
+reading.cpc.efficiency_model = 'unity';
+obs = INV.OBSERVATION(one, reading);
+obs.flags{end+1} = 'efficiency_as_exported';
 end
 
 function scans = scan_times(scans, stamps, first)
@@ -733,26 +871,9 @@ function [obs, c, flags, d, geometry] = record_observation(record, row, ...
     % ...geometry holds the recorded tube length and the recorded delay less...
     % ...the transit of the whole tube
 d = dilution_factors(row, record.data);
-data = record.data;
-data.scan = rmfield(data.scan, intersect(fieldnames(data.scan), ...
-    {'counts', 'timestamp'}));
-% Nozzle of the impactor from the device record, written as in the exports
-token = regexp(record.device.impactorModel, ...
-    '^\s*([0-9]+(?:\.[0-9]+)?)\s+cm(?:\s+cm)?\s*$', 'tokens', 'once');
-flags = {};
-if ~isempty(token)
-    data.instruments.impactor_nozzle_cm = str2double(token{1});
-    flags = {'impactor_nozzle_cm from the impactor model of the device record'};
-end
-[data, stand_ins, links] = state_stand_ins(data);
-flags = [flags, stand_ins];
-% The record flags its soft x-ray neutralizer, which stands for its state
-if ~isfield(data.scan, 'neutralizer_on')
-    data.scan.neutralizer_on = record.neutralizer_xray;
-    flags{end+1} = 'neutralizer_on from the x-ray flag of the record';
-end
+[data, flags, links] = prepare_scan(record);
 [campaign, sources, tubes] = campaign_values(row, cfg);
-data = followed_flows(data, links, stand_ins, campaign, cfg);
+data = followed_flows(data, links, flags, campaign, cfg);
 c = UTILS.LOAD_MAIN_INV_CONFIG(config_path, data, campaign);
 g = split_geometry(c.dma_scan, data.scan, 'campaign_steps');
 [listed, added] = downstream_tubes(tubes, g, c, row);
@@ -797,36 +918,6 @@ flags{end+1} = sprintf(['%d of %d bins before the covered voltage ' ...
     'most %g'], obs.mask.masked_bins, obs.mask.record_bin_count, ...
     obs.mask.first_record_bin, obs.mask.last_record_bin, ...
     obs.mask.uncovered_response_max_1);
-end
-
-function [data, flags, links] = state_stand_ins(data)
-% Values the instrument record does not hold, taken from the same record....
-    % ...The AAC-side gas state takes the DMA sheath state of the scan, the...
-    % ...excess flow of the recirculating sheath loop equals the sheath...
-    % ...flow, and the impactor on the classifier inlet carries the DMA...
-    % ...aerosol flow. links names, for each substituted scan value, the...
-    % ...scan value it was taken from, so that a kernel draw keeps the...
-    % ...closed sheath loop
-flags = {};
-links = struct();
-s = data.scan;
-pairs = {'aac_temperature_deg_c', 'dma_temperature_deg_c'; ...
-    'aac_pressure_kpa', 'dma_pressure_kpa'; ...
-    'dma_excess_flow_lpm', 'dma_sheath_flow_lpm'};
-for k = 1:size(pairs, 1)
-    if ~isfield(s, pairs{k, 1}) && isfield(s, pairs{k, 2})
-        s.(pairs{k, 1}) = s.(pairs{k, 2});
-        flags{end+1} = [pairs{k, 1} ' from ' pairs{k, 2}]; %#ok<AGROW>
-        links.(pairs{k, 1}) = pairs{k, 2};
-    end
-end
-data.scan = s;
-if (~isfield(data, 'instruments') || ...
-        ~isfield(data.instruments, 'impactor_flow_lpm')) && ...
-        isfield(s, 'dma_aerosol_flow_lpm')
-    data.instruments.impactor_flow_lpm = s.dma_aerosol_flow_lpm;
-    flags{end+1} = 'impactor_flow_lpm from dma_aerosol_flow_lpm';
-end
 end
 
 function data = followed_flows(data, links, stand_ins, campaign, cfg)
@@ -881,45 +972,14 @@ flags = {};
 tubes = {};
 if isfield(cfg, 'penetration') && isfield(cfg.penetration, 'tubes') && ...
         ~isempty(cfg.penetration.tubes)
-    tubes = scan_tubes(cfg.penetration.tubes, row);
+    kind = 'sweep';
+    if strcmp(row.disposition, 'bracket'), kind = 'bracket'; end
+    tubes = scan_tubes(cfg.penetration.tubes, kind, 'campaign_steps');
     values.penetration.tubes = tubes;
     reasons.penetration.tubes = 'Sample tubes of the campaign configuration';
     flags = {'penetration.tubes from the campaign configuration'};
 end
 campaign = struct('values', values, 'reasons', reasons);
-end
-
-function list = scan_tubes(entries, row)
-% Sample tubes that apply to the kind of a table row, in their order. The...
-    % ...kind is bracket for a bracket row and sweep for every other row
-kind = 'sweep';
-if strcmp(row.disposition, 'bracket'), kind = 'bracket'; end
-if isstruct(entries), entries = num2cell(entries); end
-keep = true(size(entries));
-for k = 1:numel(entries)
-    tube = entries{k};
-    keep(k) = ~isfield(tube, 'scan_kind') || isempty(tube.scan_kind) || ...
-        strcmp(tube.scan_kind, kind);
-end
-list = entries(keep);
-if isempty(list)
-    fail('Tubes', sprintf(['No sample tube of penetration.tubes applies ' ...
-        'to a %s scan.'], kind));
-end
-ids = tube_ids(list);
-[~, first] = unique(ids, 'stable');
-if numel(first) < numel(ids)
-    repeated = ids(setdiff(1:numel(ids), first));
-    fail('Tubes', sprintf(['Two sample tubes of a %s scan share the id ' ...
-        '%s.'], kind, repeated{1}));
-end
-end
-
-function ids = tube_ids(list)
-% Ids of a list of sample tubes as a row of text
-if isstruct(list), list = num2cell(list); end
-ids = cellfun(@(tube) char(tube.id), list, 'UniformOutput', false);
-ids = reshape(ids, 1, []);
 end
 
 function [list, added] = downstream_tubes(list, g, c, row)
@@ -1302,23 +1362,24 @@ end
 function options = step_options(options)
 % Reading options with their defaults, which give the full reading
 defaults = struct('trend', true, 'excluded', 'exclude', 'fallback', true, ...
-    'failed', 'stop');
+    'failed', 'stop', 'masses', false);
 if isempty(options), options = struct(); end
 if ~isstruct(options) || ~isscalar(options) || ...
         any(~ismember(fieldnames(options), fieldnames(defaults)))
     fail('Options', ['Use a scalar options structure with trend, excluded, ' ...
-        'fallback and failed.']);
+        'fallback, failed and masses.']);
 end
 for key = fieldnames(defaults)'
     if ~isfield(options, key{1}), options.(key{1}) = defaults.(key{1}); end
 end
 if ~islogical(options.trend) || ~isscalar(options.trend) || ...
         ~islogical(options.fallback) || ~isscalar(options.fallback) || ...
+        ~islogical(options.masses) || ~isscalar(options.masses) || ...
         ~(ischar(options.excluded) && ...
         any(strcmp(options.excluded, {'exclude', 'keep'}))) || ...
         ~any(strcmp(options.failed, {'stop', 'keep'}))
-    fail('Options', ['trend and fallback must be logical, excluded must ' ...
-        'be exclude or keep and failed stop or keep.']);
+    fail('Options', ['trend, fallback and masses must be logical, ' ...
+        'excluded must be exclude or keep and failed stop or keep.']);
 end
 end
 

@@ -1,4 +1,4 @@
-function [x, info] = PEAK_CURVE(a, counts, full_search)
+function [x, info] = PEAK_CURVE(a, counts, full_search, options)
 % "PEAK_CURVE" recovers a smooth size distribution from the counts of one...
 %     ...scan and locates its highest point.
 % ----------------------------------------------------------------------- %
@@ -9,6 +9,8 @@ function [x, info] = PEAK_CURVE(a, counts, full_search)
 %     counts: Counts of the rows, a column of nonnegative numbers
 %     full_search: True solves every smoothing strength, false (default)...
 %         ...leaves out those that cannot be the best
+%     options: StrengthFactor relative to the evidence maximum (default...
+%         ...one), and Ends, zero (default) or free, for tail comparisons
 % Outputs:
 %     x: Distribution in the unit of a, one value per cell, without...
 %         ...negative values. Empty when a solve fails
@@ -33,6 +35,20 @@ function [x, info] = PEAK_CURVE(a, counts, full_search)
 %     ...config/main_inv/DEFAULTS.md, section 18.
 
 if nargin < 3, full_search = false; end
+if nargin < 4, options = struct(); end
+if ~isstruct(options) || ~isscalar(options) || ...
+        any(~ismember(fieldnames(options), {'StrengthFactor', 'Ends'}))
+    error('sootMosaic:PEAK_CURVE:Options', 'Unknown curve option.');
+end
+factor = 1;
+ends = 'zero';
+if isfield(options, 'StrengthFactor'), factor = options.StrengthFactor; end
+if isfield(options, 'Ends'), ends = options.Ends; end
+if ~isnumeric(factor) || ~isreal(factor) || ~isscalar(factor) || ...
+        ~isfinite(factor) || factor <= 0 || ...
+        ~any(strcmp(ends, {'zero', 'free'}))
+    error('sootMosaic:PEAK_CURVE:Options', 'Invalid strength or ends.');
+end
 [rows, cells] = size(a);
 if ~isa(a, 'double') || ~isreal(a) || any(~isfinite(a(:))) || cells < 5 || ...
         ~isa(counts, 'double') || ~isreal(counts) || ...
@@ -50,10 +66,29 @@ b = counts.*weight;
     % ...refuses entries that leave the range of the arithmetic
 a(abs(a) < eps^2*max(abs(a(:)))) = 0;
 l = second_difference(cells);
-[s, u, proper] = prior_singular_system(a, l);
+evidence_data = b;
+if strcmp(ends, 'free')
+    l = l(2:end-1, :);
+    [~, singular, right] = svd(l);
+    n = size(l, 1);
+    inverse = right(:, 1:n)/singular(:, 1:n);
+    null_response = a*right(:, n+1:end);
+    [q, rr] = qr(null_response, 0);
+    proper = rcond(rr) > eps;
+    if ~proper
+        error('sootMosaic:PEAK_CURVE:Prior', 'Unresolved free ends.');
+    end
+    projected = a*inverse;
+    projected = projected-q*(q'*projected);
+    evidence_data = b-q*(q'*b);
+    [u, singular, ~] = svd(projected, 'econ');
+    s = diag(singular);
+else
+    [s, u, proper] = prior_singular_system(a, l);
+end
 if ~proper, error('sootMosaic:PEAK_CURVE:Prior', 'Singular smoothing operator.'); end
-y = u'*b;
-rest = max(0, sum(b.^2)-sum(y.^2));
+y = u'*evidence_data;
+rest = max(0, sum(evidence_data.^2)-sum(y.^2));
 % Strengths relative to the largest singular value, four decades and, when...
     % ...the best one lies at an end, once eight decades at the same spacing
 for decades = {[-5, -1], [-7, 1]}
@@ -88,6 +123,10 @@ for decades = {[-5, -1], [-7, 1]}
     if ~at_end, break; end
 end
 x = curves(:, best);
+if factor ~= 1
+    [x, gap(best)] = nonnegative(a, b, factor*strength(best)*l, x);
+    if isempty(x), info = report([], 'not_converged'); return; end
+end
 [~, cell_index] = max(x);
 flag = '';
 if at_end
@@ -98,11 +137,13 @@ elseif cell_index >= cells-1
     flag = 'highest_at_upper_end';
 end
 info = report(cell_index, flag);
-info.strength = strength(best);
+info.strength = factor*strength(best);
 info.strength_index = best;
 info.strength_count = numel(strength);
 info.solve_count = numel(solved);
 info.optimality_1 = gap(best);
+info.ends = ends;
+info.strength_factor = factor;
 end
 
 function info = report(cell_index, flag)
@@ -157,6 +198,6 @@ function gap = optimality(a, b, l, x, share)
     % ...squared strength)
 pull = a'*b;
 g = l'*(l*x)+a'*(a*x)-pull;
-limit = share*max(abs(pull))+4*eps*16*l(1, 1)^2/4*max(abs(x));
+limit = share*max(abs(pull))+4*eps*norm(l, 1)*norm(l, Inf)*max(abs(x));
 gap = max([abs(g(x > 0)); -g(x <= 0)])/limit;
 end

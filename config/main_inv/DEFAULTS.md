@@ -2643,7 +2643,7 @@ below. The size of a setpoint is the geometric mean over its scans.
 | Response | Transfer function and charge fractions. Losses and counting efficiency are not used, and the effect of the diffusion loss is one of the shared parts below |
 | Accuracy of a solve | Optimality conditions within 1e-8 of the largest data term plus four roundings of the smoothing term. A curve beyond them is refined once, then `INV.LSQ` repeats the solve within 1e-6, and a refusal there leaves the scan without a size and the flag `not_converged`. `optimality_1` is the largest violation over its limit |
 | No peak | A best strength at an end of the longer list, or a highest point in the two cells at an end. The scan keeps its row with the reason as its flag |
-| Failed and empty scans | Only a record marked `no_counts` is empty. Its setpoint takes the other scans and counts as one of few counts. A missing smooth result, counts without a usable second (`no_usable_counts`), a scan without a peak or a reading error is a failure. `scan_failed` carries its reason in `notes`. A failed scan leaves its setpoint without a size. `n_failed_1` and `n_empty_1` give both numbers |
+| Failed and empty scans | Only a record marked `no_counts` is empty. Its setpoint takes the other scans and counts as one of few counts. A missing smooth result, counts without a usable second (`no_usable_counts`), a scan without a peak or a reading error is a failure. `scan_failed` carries its reason in `notes`. A failed scan leaves its setpoint without a size. `n_failed_1` and `n_empty_1` give both numbers. A record the campaign table calls incomplete is no failure. It keeps its row, its counts and `record_incomplete`, is listed as doubtful and counts as an empty record, so its setpoint takes the size of the other scans with the limits of few counts |
 | Bracket and database failures | With failed scans kept, a bracket failure leaves every observation in its sweep with `bracket_failed` and its reason. An unavailable trend stays NaN. A failed batch reads records individually and retains each successful result. The campaign summary counts `failed_scans` and `bracket_failed_scans`. No error adds a numerical uncertainty or substitutes a size |
 
 Limits of a setpoint. They come from simulated scans at the 96 setpoints of
@@ -2731,3 +2731,218 @@ size, its bias and the parts of k(dm) are not in them. They belong in the
 uncertainty of an exponent, a density or a ratio of two conditions, and a caller
 carries them by one draw of each shared variable for all setpoints, as in the
 guide.
+
+## 19. Total mass concentration
+
+`total_mass.aerodynamic[].recorded_day` is an optional configured day in
+`yyyy-MM-dd` form. It has no default. An absent or empty value uses each
+scan's header date. A supplied value sets `day` for every scan of that file.
+`recorded_header_date` preserves the header day in `yyyy-MM-dd` form, and
+`aac_header_date_mismatch` flags a difference from the supplied day.
+No date is inferred from a file name. The selected day controls membership
+in the total. All scan rows remain in the output. A block that cannot be read
+in full keeps the diameters and the densities without the instrument
+correction that could be parsed, none without a column header. It leaves the
+total open unless its day is outside the selected one.
+
+The AAC reader detects tab or comma separators and CRLF, LF or CR line ends.
+It decodes UTF-8 and byte-order-marked UTF-16 text and removes the initial
+byte-order mark. Repeated header blocks supply the settings of each scan.
+
+`total_mass.aac_spectrum` (`corrected`) names the column of the direct
+export. `corrected` takes `Corrected Size Spectral Density`, which the
+instrument corrected for the losses and the broadening of the classifier.
+`uncorrected` takes `Size Spectral Density`, without that correction, as a
+named comparison. A scan without the named column keeps its row and leaves
+the total open, so one column never stands in for the other.
+
+`total_mass.relation` (`mean_mass`) names the relation between particle mass
+and aerodynamic diameter. `mean_mass` is the line through the mean masses of
+the curves, described next. `size_power_law` fits
+ln(dm) = a + q ln(da/100 nm) through the mobility sizes of the setpoints and
+takes the mean pair mass over a lognormal of one pooled width around that
+size (Sipkens, Sapkota and Corbin 2026, Eqs. 41 to 45). Its sizes are the
+highest points of the curves and its widths their half-height widths over
+2.3548, or sizes and widths supplied in `options.SizeRelation`. K(dm) enters
+once at every size inside the mean. The classifier state is 296.15 K and
+101325 Pa, the reference state of the mean free path of Kim et al. (2005),
+unless supplied. Its calibration part is the mean relative SD of K(dm)
+weighted by mass. That is exact for one configured value and an upper limit
+for a parameter covariance. Without either, as with the five parts of
+`santovac_dos`, it stays open. This form has no curve comparisons, so its
+tail part and its combined uncertainty stay open.
+
+The aerodynamic total is the integral in supplement Eq. S10. At each
+setpoint the particle mass is pi/6 times rho_eff times dm^3, with rho_eff
+from both slip corrections and divided by K(dm) once. Every cell of the
+smooth curve weights this mean. Repeated scans have equal arithmetic
+weight. Every setpoint has equal weight in the line of ln(mean mass) on
+ln(da/100 nm). No residual correction multiplies that line.
+
+| Quantity | Value or options | Physical or statistical basis |
+| --- | --- | --- |
+| Direct low scans | 8 February 2025, dilution 20, four scans | Measurement days and dilution in supplement Eq. S10 |
+| Direct high scans | 6 February 2025, dilution 4, four scans | Measurement days and dilution in supplement Eq. S10 |
+| Tandem days | July and August 2024, February 2025 from 6 February | Recorded operating periods at the supply setting of 60 psi in February |
+| Setpoint count | 51 low and 45 high expected | Eight recorded sweeps. Counts are checked and reported |
+| Diameter reference | 100 nm | A coordinate origin for the logarithmic regression. Changing it leaves predictions unchanged |
+| Quadrature | Center value times the width between log cell boundaries | The same rule as the number inversion and MASS. It preserves the units of dN/dlog10(d) |
+| Smooth curve | The settings of section 18 | The full curve, including its cells above the scan, enters every mean |
+| Strength comparisons | Factors 10^-0.5 and 10^0.5 | Project default, half a decade on each side of the strength with the largest evidence, a tenfold range in all. The change is a comparison. It enters the reported uncertainty once a law or scale is named for the tail. Before that it enters only the conditional cases of `combination_options` |
+| End comparison | Free ends against the penalty on both ends | The tail calculation tests the effect of extrapolated curve shape. Free ends leave the constant and linear parts unpenalized and project their response out of the evidence calculation |
+| Top comparison | The conditional mean of cells at or below the recorded top | A lower-side sensitivity calculation. It is not the share of mass above the top. The nominal result keeps all cells |
+| Alternative line | A quadratic in ln(da/100 nm) | The curved-line sensitivity calculation over the same 96 setpoints. Both fits keep all points |
+| Fit covariance | `FitCovariance` is `independent`, `sweep`, `day` or a supplied 2 by 2 covariance, with no selection by default | The independent covariance is residual variance times (A' A)^-1. Cluster covariance uses all scores in each sweep or day with G/(G-1) (n-1)/(n-2). A supplied covariance is in intercept and slope order in natural logarithms |
+| Direct number uncertainty | Standard deviation of scan integrals divided by sqrt(n) | Type A standard uncertainty of the mean, JCGM 100 (2008), section 4.2. The model assumes independent repeated direct scans and independence from the tandem relation budget. One scan leaves this part unknown |
+| Propagation | J C J' | JCGM 100:2008, section 5. The package uses the delta method for conditional density and moment covariance in section 13. No draws or seed enter this calculation |
+| K components | The five components and their variances in section 6 | Sensitivities are averaged with the masses, then propagated through the logarithm, regression and integral. One variable per component is shared by every setpoint of both conditions, as in section 6, whatever the campaign. `u_log_ratio_calibration` keeps the difference of its effects on the two totals |
+| Configured K uncertainty | One shared component named combined | The configured uncertainty replaces the five components in CALIB_K. Missing calibration uncertainty remains unknown |
+| `FormScale` | Unspecified by default | Multiplies the absolute change of the total under the quadratic. Neither the measurements nor JCGM 100 establishes that change as a standard deviation |
+| `TailScale` | Unspecified by default | Multiplies the largest absolute change among the four curve comparisons. The comparisons do not establish a probability distribution or a confidence bound |
+| `PartCorrelation` | Unspecified by default | A supplied 4 by 4 correlation matrix in the order fit, form, calibration, tail. JCGM 100:2008, 5.2, requires covariance for correlated quantities. The model-form and curve changes need not be independent |
+| Numerical slope for an inverse diameter law | Central step eps^(1/3) in ln da | Balances first-order floating-point error against second-order truncation in a central derivative. It affects uncertainty propagation only |
+| Refit steps of a mobility run | 0.001 of each coefficient, at least 0.001 and for the exponent q at most q/4, and half of it, which must agree within 5 percent | The truncation error of a central difference falls fourfold when the step is halved, so the difference of the two is three times the error of the finer one. Where this error dominates, agreement within 5 percent keeps it below 1.7 percent of the sensitivity. The bound q/4 keeps q positive in both steps. The tolerance is 5 percent of the sensitivity or of 1e-8 of the mass, whichever is larger, so that a sensitivity near zero passes. Its value is kept |
+
+`FormDistribution` and `TailDistribution` have three named options. Neither
+is selected by default. `FormScale` and `TailScale` remain available for
+an explicitly supplied standard-deviation scale. A term cannot have both
+a named law and a scale.
+
+| Law | Mean shift | Standard uncertainty | Assumption |
+| --- | --- | --- | --- |
+| `rectangular` | Zero | D/sqrt(3) | Uniform discrepancy over [-D,D] |
+| `two_point` | Zero | D | Equal probabilities at -D and D |
+| `interval_uniform` | (L+H)/2 | (H-L)/sqrt(12) | Uniform discrepancy between the smallest and largest computed shifts, including zero |
+
+D is the largest absolute shift among the alternatives. For form there is
+one shift, quadratic minus line. For tail there are four shifts. The third
+law changes `reported_mass_ugm3` and records `mean_shift_ugm3`. The nominal
+`mass_ugm3` remains the integral of the line. For a single signed shift d,
+the third law gives mean d/2 and standard uncertainty abs(d)/sqrt(12).
+These moments are exact for the stated hypothetical distributions. The
+computed alternatives do not establish bounds or probabilities.
+
+`CorrelationModel` has three options. `independent` has zero cross terms.
+`form_tail_shared` generates both discrepancies from the same uniform
+variable. `form_tail_opposed` reverses that variable for the tail. Their
+form/tail correlations are +1 and -1 when both laws have the same
+standardized shape. If exactly one law is two-point, the values are
++sqrt(3)/2 and -sqrt(3)/2. Those follow from the covariance of a uniform
+variable and its sign. The fit and calibration terms remain independent
+of the discrepancy terms in these scenarios. They are assumptions to
+compare, not correlations inferred from the scans.
+
+A supplied `PartCorrelation` can replace the named joint case. It must be
+symmetric, have unit diagonal and be positive semidefinite. Such a matrix
+specifies second moments for the linear propagation. It does not by itself
+supply a realizable joint probability distribution for arbitrary prescribed
+marginals. A Monte Carlo calculation would require that additional joint
+model.
+
+`combination_options` contains 108 named cases, four fit covariance choices,
+three laws for each discrepancy and three correlation cases. Each row reports
+its mean shift, mass, four relation standard uncertainties, the number
+standard uncertainty, correlation matrix and
+combined standard uncertainty. No row is selected. The possible covariance
+range from max(0, 2 max(u)-sum(u)) to sum(u) is a conservative second-moment
+bound for the four relation parts. The independent number variance is added
+to both squared endpoints. Fixed marginal laws can make the endpoints
+unattainable.
+The nominal `u_total_ugm3` remains NaN until the fit covariance, both
+probability assumptions, number uncertainty and part correlation are supplied.
+
+The line retains its complete 2 by 2 parameter covariance, including the
+intercept/slope cross term. OLS uses s^2 (A' A)^-1 under independent,
+homoscedastic residuals at fixed aerodynamic diameters. Sweep covariance
+uses the cluster score sandwich with G/(G-1) (n-1)/(n-2). Both describe
+the uncertainty of the fitted mean relation. Neither adds a new-particle
+prediction residual to every integrated size. The cluster estimate permits
+within-sweep dependence and assumes independent sweeps. Four sweeps per
+condition give only three cluster degrees of freedom, which are reported.
+Day covariance combines the scores of every sweep on the same day before
+forming the sandwich. It permits dependence across those sweeps and assumes
+independent days. Its degrees of freedom are the number of days minus one.
+Fewer than two days leave that covariance unknown. A supplied symmetric
+positive semidefinite 2 by 2 matrix provides a separate fit covariance path.
+Empty labels and repeat means spanning eligible dates leave day covariance
+unknown while retaining the nominal mean and the other covariance routes.
+No sampling assumption is selected by default.
+
+| Point | Published basis | Implementation and remaining choice |
+| --- | --- | --- |
+| Fit covariance | Seber and Lee (2003), Linear Regression Analysis, second edition, chapter 3. Liang and Zeger (1986), Biometrika 73, 13-22. Cameron and Miller (2015), Journal of Human Resources 50, 317-372, section II | Full OLS covariance and finite-sample cluster sandwich. Their residual assumptions differ and both remain computable |
+| Form and tail probabilities | JCGM 100 (2008), 4.3.7 gives rectangular variance for known bounds. JCGM 101 (2008), sections 6 and 7 concern input probability assignments and propagation | Exact moments of each assigned law. Model comparisons alone establish neither a bound nor a probability, so no law is selected |
+| Correlation | JCGM 100 (2008), 5.2.2, equation 13, retains the covariance cross terms. JCGM 101 (2008), sections 6 and 7 require a joint input specification for distribution propagation | Shared calibration sensitivities propagate before squaring. Named dependence scenarios and supplied covariance remain available. Zero covariance is not inferred from separate budget labels |
+
+Aerosol sources are Tavakoli and Olfert (2014),
+Journal of Aerosol Science 75, 35-42, equations 3-5 and 7 for mass and
+effective density, and Kiasadegh, Sipkens, Symonds and Olfert (2026),
+Aerosol Science and Technology 60, 695-714, equations 29-34 for the
+size-density relation and calibration. Sapkota, Mehri, Corbin, Rogak and
+Sipkens (2026), Journal of Aerosol Science 194, 106768, supplement S3,
+is the source of the smooth curve. Those citations do not establish a
+probability law for these particular form and tail differences or their
+cross covariance.
+
+Flags never select points or scans. A scan without a complete record takes
+its means from its export where the procedure names `inputs.exports_dir`,
+with the flag `export_route`. The channels keep the charge and loss
+settings of the export. `total_mass.export_efficiency` (`replaced`) selects
+their counter efficiency. `replaced` takes `efficiency_replaced`, the
+channels with the counter efficiency of `CPC_EFF`, as every diagonal
+consumer of section 10 does, flagged `efficiency_replaced`. `printed` keeps
+the channels as exported, which the instrument software divided by its own
+efficiency per channel (SMPS software manual version 11, Appendix A,
+p. A-1), flagged `efficiency_as_exported` under `soot_fit`. The manual does
+not say which efficiency holds for soot. The default is a project choice
+that gives an export the efficiency measured on soot, the fit to Weber et al.
+(2023). The smooth curves of the other scans use no counting efficiency
+(section 18). The
+export of a scan read for its masses alone needs the software array only
+for the replacement. Without it, the channels stay as exported with the
+flag `efficiency_as_exported` under either choice. The saved mass rows hold
+the curve of every scan and the means of an export under both choices, so
+column, relation and efficiency are chosen without a second pass over the
+counts. Route B takes
+only an export without the multiple charge correction, so particles with
+more than one charge stay at their apparent size in that mean. The
+comparisons of strength and ends, which need a curve, stay empty for that
+scan, its top comparison is its mean, since an export ends at the top of
+the scan, and it leaves no record second out. A scan without any mean
+keeps its row and flags. Its setpoint takes the arithmetic mean of the
+repeats that have one, with `n_repeats` for those and `n_missing` for the
+others, and a comparison that a repeat lacks takes the mean shift of the
+repeats that have it. Under `mean_mass` a setpoint without any mean
+leaves the condition total open, while `size_power_law` takes the sizes and
+widths of the setpoints. A direct scan of the selected day without a readable
+spectrum leaves the total open under either relation. Uncovered voltage-history seconds remain
+counted in `n_omitted_seconds` and `omitted_counts`. Their unknown mass
+contribution leaves the combined uncertainty unavailable even
+when the other choices are supplied. Scan ranges and standard deviations
+are reported beside the Type A standard uncertainty of the mean.
+Direct `INV.MASS` calls supply `NumberStandardUncertainty` in ug/m3.
+
+The mobility calculation uses the SI inverse-diameter approximation.
+Configured raw runs use the conditional number medians of their named
+tandem curves. A raw record of a run is a scan with the mobility
+classifier alone, so it takes the sample tubes of `penetration.tubes` for
+the kind `bracket` as a campaign record, as the bracket scans of a sweep
+do. Without `campaigns.table` the record carries the flag
+`penetration.tubes from the procedure without a campaign table`. The
+count fit of a raw record runs on its kernel support, widened at the
+support spacing to the recorded scan window where the support ends inside
+it. A record whose first bins are left out of its voltage history has no
+kernel column at the bottom of its window, and the fitted population then
+reaches the whole window as for a record without left-out bins. Explicit
+reduced inputs can instead supply their own diameter law. Inverting a
+conditional median is an approximation to mass at fixed mobility size. The
+mean-mass line at fixed aerodynamic size does not specify that conditional
+distribution. Every mobility result states this approximation. Its
+`uncertainty` options accept the same fit covariance, discrepancy laws,
+scales and correlation choices. `FormShiftUgM3` and `TailShiftUgM3` supply
+signed changes from alternative inverse relations and tail calculations
+for the run mean. Missing comparisons leave the corresponding parts
+unknown. Raw run means use scan-integral scatter for number uncertainty.
+Reduced runs can supply state covariance before dilution or
+`NumberStandardUncertainty` for the diluted integral. Shared fit and
+calibration sensitivities are averaged before covariance propagation.

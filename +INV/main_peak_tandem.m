@@ -8,6 +8,12 @@ function result = main_peak_tandem(config_path, opts)
 %     opts: Optional structure with the fields
 %     RunKeys: Sweep keys to process, empty for every sweep
 %     OutputDir: Output folder, outputs.root of the configuration by default
+%     Mass: Optional logical, writing full-curve scan masses and medians...
+%         ...to inv_peak_mass.mat for main_total_mass. The campaign table is...
+%         ...then read with the export of an incomplete record (route B)...
+%         ...where inputs.exports_dir is set, and that scan has no peak....
+%         ...That export is read for its masses alone, so under soot_fit...
+%         ...it needs no software efficiency array, see campaign_steps
 %     Sweeps: Sweeps in the contract of main_inv_tandem (key, condition_id,...
 %         ...campaign_id, day, use and scans with scan_key, step_key,...
 %         ...step_order, setpoint_nm, disposition, route, observation, config,...
@@ -21,9 +27,9 @@ function result = main_peak_tandem(config_path, opts)
 %         ...reasons, record, the run record, files,...
 %         ...the names of the files written, and output_dir. Each sweep writes...
 %         ...<day>_<sweep name>_peak.csv, the run writes inv_peak_fits.csv,...
-%         ...inv_peak_doubtful.csv and inv_peak_run.json. diagnostics keeps...
-%         ...full caught messages in memory. The diagnostic table and run...
-%         ...record carry only fixed reasons
+%         ...inv_peak_doubtful.csv and inv_peak_run.json. diagnostics, the...
+%         ...diagnostic table and the run record carry fixed data failure...
+%         ...reasons. Configuration and calculation errors stop the run
 % ----------------------------------------------------------------------- %
 % Method: Every scan is one lognormal population in mobility diameter, its...
 %     ...count median taken as the mobility diameter of the setpoint,...
@@ -58,7 +64,12 @@ input = [];
 diagnostics = struct('stage', {}, 'scan_key', {}, 'reason', {}, 'message', {});
 if isempty(opts.Sweeps)
     reader = struct('trend', false, 'excluded', 'keep', 'fallback', false);
-    if is_smooth(cfg), reader.failed = 'keep'; end
+    if is_smooth(cfg) || opts.Mass, reader.failed = 'keep'; end
+    % The masses take the export of an incomplete record where the...
+        % ...procedure names the folder of the exports
+    reader.fallback = opts.Mass && isfield(cfg.inputs, 'exports_dir') && ...
+        ~isempty(cfg.inputs.exports_dir);
+    reader.masses = reader.fallback;
     [sweeps, input, diagnostics] = campaign_steps(config_path, cfg, [], reader);
 else
     sweeps = opts.Sweeps;
@@ -81,6 +92,23 @@ restore = onCleanup(@() warning(state));
 tables = cell(numel(sweeps), 1);
 fits = cell(numel(sweeps), 1);
 files = {};
+mass_sweeps = struct([]);
+if opts.Mass
+    for s = 1:numel(sweeps)
+        mass_rows = struct([]);
+        for j = 1:numel(sweeps(s).scans)
+            scan = sweeps(s).scans(j);
+            row = INV.MASS(scan, [], struct('form', 'tandem'), cfg);
+            row.step_key = scan.step_key;
+            mass_rows = [mass_rows; row]; %#ok<AGROW>
+        end
+        one = struct('key', sweeps(s).key, ...
+            'condition_id', sweeps(s).condition_id, ...
+            'campaign_id', sweeps(s).campaign_id, 'day', sweeps(s).day, ...
+            'scans', mass_rows);
+        mass_sweeps = [mass_sweeps; one]; %#ok<AGROW>
+    end
+end
 for s = 1:numel(sweeps)
     [scan_rows, peaks, larger] = scan_table(sweeps(s), cfg);
     if ~isempty(peaks), diagnostics = [diagnostics, peaks.diagnostic]; end
@@ -117,6 +145,11 @@ fclose(fid);
 files = [files, {'inv_peak_fits.csv', 'inv_peak_doubtful.csv', 'inv_peak_run.json'}];
 result = struct('rows', rows, 'fits', fit_rows, 'doubtful', doubtful, 'record', record, ...
     'files', {files}, 'output_dir', folder, 'diagnostics', diagnostics);
+if opts.Mass
+    result.mass_sweeps = mass_sweeps;
+    save(fullfile(folder, 'inv_peak_mass.mat'), 'mass_sweeps');
+    result.files{end+1} = 'inv_peak_mass.mat';
+end
 end
 
 % ---------------------------------------------------------------------- %
@@ -124,13 +157,16 @@ end
 
 function opts = read_options(opts)
 % Driver options with their defaults
-defaults = struct('RunKeys', {{}}, 'OutputDir', '', 'Sweeps', []);
+defaults = struct('RunKeys', {{}}, 'OutputDir', '', 'Sweeps', [], 'Mass', false);
 if ~isstruct(opts) || ~isscalar(opts) || ...
         any(~ismember(fieldnames(opts), fieldnames(defaults)))
     fail('Options', 'Use a scalar options structure with known fields.');
 end
 for key = fieldnames(defaults)'
     if ~isfield(opts, key{1}), opts.(key{1}) = defaults.(key{1}); end
+end
+if ~islogical(opts.Mass) || ~isscalar(opts.Mass)
+    fail('Options', 'Mass must be a logical scalar.');
 end
 if isempty(opts.RunKeys), opts.RunKeys = {}; else, opts.RunKeys = cellstr(opts.RunKeys); end
 end
@@ -189,7 +225,7 @@ for j = 1:numel(sweep.scans)
         p = empty_peak();
         p.flags = {'no_record'};
     end
-    if is_smooth(cfg) && isempty(p.smooth)
+    if is_smooth(cfg) && strcmp(scan.route, 'A') && isempty(p.smooth)
         p.ok = false;
         p.flags{end+1} = 'scan_failed';
         p.note = strtrim([p.note ' smooth_missing']);
@@ -245,6 +281,10 @@ if is_smooth(cfg), p = kept_peak(scan, cfg); return; end
 p = empty_peak();
 o = scan.observation;
 c = scan.config;
+if isempty(o) || isempty(c)
+    p.flags = {'no_record'};
+    return
+end
 s = c.si.scan;
 keep = true(numel(o.values), 1);
 if isfield(o, 'outside_ramp'), keep = ~o.outside_ramp(:); end
@@ -306,13 +346,27 @@ p = population_values(p, two_population_fit(rows, fit), scan, cfg);
 end
 
 function p = kept_peak(scan, cfg)
-% Peak of one scan from its smooth curve with a fixed reason for a failure
+% Peak of one scan from its smooth curve with a fixed reason for a failure....
+    % ...A record the campaign table calls incomplete is no failure. It...
+    % ...keeps its counts and the flag record_incomplete and gives no curve
 given = cellstr(get_field(scan, 'flags', {}));
-reasons = {'scan_unreadable', 'database_unreadable', 'record_missing'};
+reasons = {'scan_unreadable', 'database_unreadable', 'record_missing', ...
+    'record_invalid', 'record_incomplete'};
 note = strjoin(reasons(ismember(reasons, given)), ' ');
 if isempty(note), note = 'smooth_missing'; end
 diagnostic = struct('stage', {}, 'scan_key', {}, 'reason', {}, 'message', {});
-if ~isempty(scan.observation)
+if isempty(scan.config) && strcmp(note, 'record_incomplete')
+    p = empty_peak();
+    p.smooth = smooth_scan();
+    p.smooth.flag = '';
+    if isstruct(scan.observation) && isfield(scan.observation, 'values')
+        p.smooth.record_counts = sum(scan.observation.values);
+    end
+    p.flags = {'record_incomplete'};
+    p.note = note;
+    return
+end
+if ~isempty(scan.observation) && ~isempty(scan.config)
     try
         p = smooth_peak(scan, cfg);
         return
@@ -323,6 +377,9 @@ if ~isempty(scan.observation)
 end
 p = empty_peak();
 p.smooth = smooth_scan();
+if isstruct(scan.observation) && isfield(scan.observation, 'values')
+    p.smooth.record_counts = sum(scan.observation.values);
+end
 p.flags = {p.smooth.flag};
 p.note = note;
 p.diagnostic = diagnostic;
@@ -1013,11 +1070,15 @@ end
 
 function [row, point] = smooth_step(row, point, peaks)
 % Setpoint row with the class, the limits and the parts of smooth_size. Only a...
-    % ...record without any count is empty. A measured scan without a size...
-    % ...leaves the setpoint without one, its class and limits are stated....
-    % ...A setpoint whose scans all have a size keeps it in every class. The...
+    % ...record without any count is empty. Failed scans retain their flags...
+    % ...and leave the size from healthy scans in place. Scans without a...
+    % ...record contribute no curve to the class or uncertainty. A record...
+    % ...the table calls incomplete is no failure, since only a read that...
+    % ...failed is one. Like a record without any count it is empty. The...
     % ...density limits are the mean over the scans of the density at the...
     % ...limits of the size, with zero where the size has no upper limit
+has_record = arrayfun(@(p) ~any(strcmp(p.flags, 'no_record')), peaks);
+peaks = peaks(has_record);
 missing = arrayfun(@(p) isempty(p.smooth), peaks);
 for k = find(missing)
     peaks(k).smooth = smooth_scan();
@@ -1031,7 +1092,8 @@ if any(missing)
     end
     point.flags = unique([point.flags, {'scan_failed'}], 'stable');
 end
-empty = arrayfun(@(p) strcmp(p.smooth.flag, 'no_counts'), peaks);
+empty = arrayfun(@(p) strcmp(p.smooth.flag, 'no_counts') || ...
+    any(strcmp(p.flags, 'record_incomplete')), peaks);
 failed = ~[peaks(~empty).ok];
 read = peaks(~empty);
 r = smooth_size([read.smooth], failed, nnz(empty));
@@ -1056,12 +1118,7 @@ row.size_bias_rel = r.bias_rel;
 row.rho_lo_kg_m3 = NaN;
 row.rho_hi_kg_m3 = NaN;
 row.rho_sd_fit_rel = abs(point.slope_k)*r.own_rel;
-if isnan(r.size_nm)
-    for name = {'dm_nm', 'rho_raw_kg_m3', 'rho_kg_m3', 'k_1', 'mass_fg', ...
-            'rho_sd_repeat_rel'}
-        row.(name{1}) = NaN;
-    end
-else
+if isfinite(r.size_nm)
     at = @(nm) exp(mean(arrayfun(@(p) log(p.density(1e-9*nm)), read)));
     row.rho_lo_kg_m3 = 0;
     if isfinite(r.hi_nm)
@@ -1264,7 +1321,7 @@ names = {'clipped', 'dispersion', 'not_converged', 'flat_fit', 'weak_scan', ...
 if is_smooth(cfg)
     names = [names, {'strength_at_end', 'highest_at_lower_end', ...
         'highest_at_upper_end', 'no_counts', 'no_usable_counts', 'scan_failed', ...
-        'bracket_failed'}];
+        'bracket_failed', 'record_incomplete'}];
 end
 end
 

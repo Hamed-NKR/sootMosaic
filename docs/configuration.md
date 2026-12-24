@@ -165,6 +165,21 @@ choice uses direct raster rendering.
 
 ## Inversion settings
 
+Each `total_mass.aerodynamic` entry accepts an optional `recorded_day` in
+`yyyy-MM-dd` form, such as `"2025-02-08"`. This configured day sets `day`
+for every scan of that export. An absent or empty value uses the header date.
+The output keeps the header day as `recorded_header_date` and adds
+`aac_header_date_mismatch` to `flags` when the configured day differs.
+File names do not supply dates. Every scan and its measured values remain
+in `result.aerodynamic`, including scans outside the total's selected day.
+A block that cannot be read in full keeps its row with the diameters and the
+densities without the instrument correction that could be parsed, none without
+a column header. It leaves the total open unless its day is outside the
+selected one.
+
+AAC exports may use tabs or commas, with CRLF, LF or CR line ends and an
+optional byte-order mark. Each repeated header applies to its own scan.
+
 `campaigns.calibrated_flows` defaults to `[]`. Set it to
 `["dma_aerosol_flow_lpm", "dma_sheath_flow_lpm"]`, or name either flow alone,
 when the campaign table contains measurements from a flow calibrator.
@@ -198,7 +213,10 @@ and source `unavailable`. See [Configuration, inputs and outputs](../config/main
 | `cpc.operating_temperature_range_deg_c`, `cpc.operating_pressure_range_kpa` | Configuration | Ambient range of the counter, checked on measured data by `soot_fit` |
 | `cpc.soot_fit.citation`, `cpc.soot_fit.material_condition`, `cpc.soot_fit.join_tolerance_1` | Configuration | Source text, required material class and the largest lift of the curve below the join |
 | `cpc.soot_fit.mode_sets` | Configuration | List with one entry per detector mode. Fields are `detector_mode`, `eq1_b_1`, `eq1_d1_nm`, `eq1_d2_nm`, `reference_seed_d50_nm`, `sibling_seed_d50_nm`, `diameter_scale_min_1`, `diameter_scale_mode_1`, `diameter_scale_max_1` and `join_diameter_nm` |
-| `observation.route_b_software_efficiency_file`, `observation.route_b_software_efficiency_file_sha256` | Campaign | Software counter efficiency array of a route B export and its digest, required under `soot_fit` |
+| `observation.route_b_software_efficiency_file`, `observation.route_b_software_efficiency_file_sha256` | Campaign | Software counter efficiency array of a route B export and its digest, required under `soot_fit` except for an export read for its masses alone |
+| `total_mass.aac_spectrum` | Configuration | Column of the direct AAC export, `corrected` (default) with the classifier correction of the instrument or `uncorrected` |
+| `total_mass.relation` | Configuration | Particle mass against aerodynamic diameter, `mean_mass` (default) or `size_power_law` |
+| `total_mass.export_efficiency` | Configuration | Counter efficiency of the mass of an export, `replaced` (default) for `CPC_EFF` or `printed` for the array of the instrument software |
 | `dma_scan.model` | Configuration | Voltage that classifies a time bin of a database scan, `laminar_lag_average` (average over the laminar window 2 c t_f, default), `plug_transit_average` (average over the column transit) or `static` (commanded voltage). The last two are diagnostics |
 | `dma_scan.area_correction` | Configuration | Under `laminar_lag_average`, true multiplies each classifier-exit source cell by the up-scan area factor, over the recorded command, of the mobility it classifies, the interior factor inside the ramp and one for a mobility transmitted only within a constant-voltage hold past its transient (Collins et al. 2004, Eq. 9). Off by default |
 | `dma_scan.prehistory` | Configuration | `mask` leaves out the bins whose response reaches before the count array, at every kernel draw of the declared envelope |
