@@ -10,7 +10,30 @@ tables, campaign identifiers and the paths to the SMPS exports, AAC files,
 database and output root depend on the local machine and campaign. They are
 empty in the example and are set in a local overlay. Time stamps are compared
 in UTC, the time base of the instrument database, and `campaigns.time_zone`
-holds the local zone of the campaign records. The database reader defaults to
+holds the local zone of the campaign records. The flows of the mobility
+classifier come from the instrument record. `campaigns.calibrated_flows` (empty)
+lists `dma_aerosol_flow_lpm` or `dma_sheath_flow_lpm` when the campaign record
+holds the value of a flow calibrator, which then comes first. The instrument derives its
+aerosol flow from the pressure drop over the impactor (3082 manual, 2016,
+p. 5-46). An excess flow that stands in for the sheath flow of the closed loop
+follows it, and so does an impactor flow taken from the aerosol flow.
+Both database and export routes apply these dependencies through
+`followed_flows`. Separately recorded excess and impactor flows keep their
+values. An empty list leaves source selection unchanged. A named flow with
+no calibrator value uses the instrument record. Without an instrument value,
+the existing campaign and configuration fallbacks apply. The difference to
+the instrument record is reported either way.
+
+Each campaign scan saves `dma_aerosol_flow_lpm` and `dma_sheath_flow_lpm`
+in L/min under `state`, with a matching `_source` field. Sources are
+`calibrator`, `instrument_record`, `campaign` for an unselected campaign
+fallback, or `config` for a configuration fallback. An unresolved value has
+source `unavailable` and value NaN, encoded as null in the saved JSON.
+These states appear in `campaign_input.scans` of `run_record.json` and
+`input.scans` of `inv_peak_run.json`. Bracket rows retain a state when read.
+Unread rows retain their identities and unavailable values.
+
+The database reader defaults to
 SQLite, which reads the database file directly, with CSV exports of the same
 tables as the fallback. `inputs.record_ids` is empty, which reads every
 record, and otherwise lists the record ids to read. A record with an empty,

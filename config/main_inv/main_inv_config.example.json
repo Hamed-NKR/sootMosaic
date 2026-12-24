@@ -5,6 +5,7 @@
   "campaigns": {
     "table": "",
     "ids": [],
+    "calibrated_flows": [],
     "time_zone": "UTC"
   },
   "inputs": {

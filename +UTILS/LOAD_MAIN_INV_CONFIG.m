@@ -139,6 +139,16 @@ cfg.reading = struct('path', {}, 'code', {}, 'effective_code', {}, ...
     'source', {}, 'value', {}, 'from_config', {}, 'reason', {}, ...
     'abs_tol', {}, 'rel_tol', {}, 'comparisons', {});
 
+% Flows whose campaign value comes before the instrument record
+calibrated = option(cfg.campaigns, 'calibrated_flows', {});
+if isempty(calibrated), calibrated = {}; end
+calibrated = reshape(cellstr(calibrated), 1, []);
+if any(~ismember(calibrated, {'dma_aerosol_flow_lpm', 'dma_sheath_flow_lpm'}))
+    fail('CalibratedFlows', ['campaigns.calibrated_flows lists ' ...
+        'dma_aerosol_flow_lpm and dma_sheath_flow_lpm only.']);
+end
+calibrated = strcat('scan.', calibrated);
+
 % Resolving each source in its recorded unit before SI conversion
 for k = 1:numel(rows)
     row = rows{k};
@@ -188,8 +198,11 @@ for k = 1:numel(rows)
         sources.config = sources.registry;
         effective = 'D>C';
     end
+    % The instrument record comes before the campaign record, except for a...
+        % ...flow that the campaign measured with a flow calibrator
     if strcmp(code, 'W>D>C') && option(row, 'instrument_first', false) && ...
-            ~isempty(sources.data)
+            ~isempty(sources.data) && (isempty(sources.campaign) || ...
+            ~any(strcmp(p, calibrated)))
         effective = 'D>C';
     end
     if ~isempty(sources.config) && any(strcmp(p, ...

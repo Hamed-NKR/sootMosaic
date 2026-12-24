@@ -33,7 +33,8 @@ names = {'example without a local file', 'dictionary coverage both ways', ...
     'inversion grid and report defaults', 'registry dictionary coverage', ...
     'provenance digests', 'invalid source types and campaign shape', ...
     'dictionary defaults without extends', 'soot_fit mode sets as a list', ...
-    'retired key refused by name'};
+    'retired key refused by name', ...
+    'calibrated flows off, independent choices and missing values'};
 pass = false(size(names));
 for k = 1:numel(names)
     directory = fullfile(folder, sprintf('case_%02d', k));
@@ -211,6 +212,19 @@ switch index
         check(r.comparisons(end).value_b == 3);
         cfg = load_config(example, struct(), campaign, opts);
         check(cfg.scan.dma_sheath_flow_lpm == 3);
+        % A flow of a calibrator comes before the instrument record, and the...
+            % ...record stays in use where the campaign holds no value
+        file = overlay(opts, struct('campaigns', struct('calibrated_flows', ...
+            {{'dma_sheath_flow_lpm', 'dma_aerosol_flow_lpm'}})));
+        data.scan.dma_aerosol_flow_lpm = 0.29;
+        cfg = load_config(file, data, campaign, opts);
+        r = reading(cfg, 'scan.dma_sheath_flow_lpm');
+        check(cfg.scan.dma_sheath_flow_lpm == 3 && strcmp(r.source, 'campaign'));
+        check(cfg.scan.dma_aerosol_flow_lpm == 0.29);
+        file = overlay(opts, struct('campaigns', struct('calibrated_flows', ...
+            {{'dma_pressure_kpa'}})));
+        fails(@() load_config(file, data, campaign, opts), ...
+            'sootMosaic:LOAD_MAIN_INV_CONFIG:CalibratedFlows');
     case 12
         opts.Derived.derived.beta = .12;
         cfg = load_config(example, data, campaign, opts);
@@ -496,6 +510,53 @@ switch index
         catch err
             check(startsWith(err.identifier, 'sootMosaic:CONFIG_READ:'));
         end
+    case 31
+        flows = {'dma_aerosol_flow_lpm', 'dma_sheath_flow_lpm'};
+        values.scan = struct('dma_aerosol_flow_lpm', 0.29, ...
+            'dma_sheath_flow_lpm', 2.6);
+        reasons.scan = struct('dma_aerosol_flow_lpm', 'Calibrator aerosol flow', ...
+            'dma_sheath_flow_lpm', 'Calibrator sheath flow');
+        campaign = campaign_table(folder, values, reasons);
+        data.scan = struct('dma_aerosol_flow_lpm', 0.3, ...
+            'dma_sheath_flow_lpm', 3, 'dma_excess_flow_lpm', 3.05);
+        data.instruments.impactor_flow_lpm = 0.31;
+        base = load_config(example, data, campaign, opts);
+        check(isempty(base.campaigns.calibrated_flows));
+        for named = {{}, flows(1), flows(2), flows}
+            file = overlay(opts, struct('campaigns', ...
+                struct('calibrated_flows', {named{1}})));
+            cfg = load_config(file, data, campaign, opts);
+            for j = 1:numel(flows)
+                key = flows{j};
+                expected = data.scan.(key);
+                source = 'data';
+                if any(strcmp(named{1}, key))
+                    expected = values.scan.(key);
+                    source = 'campaign';
+                end
+                r = reading(cfg, ['scan.' key]);
+                check(cfg.scan.(key) == expected && strcmp(r.source, source));
+                near(cfg.si.scan.(key), expected/60000);
+                if strcmp(source, 'campaign')
+                    check(strcmp(r.reason, reasons.scan.(key)));
+                end
+            end
+            check(cfg.scan.dma_excess_flow_lpm == 3.05 && ...
+                cfg.instruments.impactor_flow_lpm == 0.31);
+            if isempty(named{1})
+                check(isequaln(cfg.scan, base.scan) && ...
+                    isequaln(cfg.si, base.si) && ...
+                    isequaln(cfg.reading, base.reading));
+            end
+        end
+        values.scan = rmfield(values.scan, flows{1});
+        reasons.scan = rmfield(reasons.scan, flows{1});
+        campaign = campaign_table(folder, values, reasons);
+        cfg = load_config(file, data, campaign, opts);
+        r = reading(cfg, ['scan.' flows{1}]);
+        check(cfg.scan.dma_aerosol_flow_lpm == 0.3 && strcmp(r.source, 'data'));
+        cfg = load_config(file, data, struct(), opts);
+        check(isequaln(cfg.scan, base.scan));
 end
 end
 

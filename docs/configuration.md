@@ -165,9 +165,26 @@ choice uses direct raster rendering.
 
 ## Inversion settings
 
+`campaigns.calibrated_flows` defaults to `[]`. Set it to
+`["dma_aerosol_flow_lpm", "dma_sheath_flow_lpm"]`, or name either flow alone,
+when the campaign table contains measurements from a flow calibrator.
+`UTILS.LOAD_MAIN_INV_CONFIG` selects these values before instrument values.
+A missing calibrator value leaves the instrument value in use. Both input
+routes update the closed-loop excess-flow stand-in and the impactor-flow
+stand-in through the same helper. Separately recorded flows keep their values.
+The empty option leaves source selection and observations unchanged.
+
+Each campaign scan retains the selected flows in L/min and their sources
+under `state` in `campaign_input.scans` of `run_record.json`, or `input.scans`
+of `inv_peak_run.json`. The fields `dma_aerosol_flow_lpm_source` and
+`dma_sheath_flow_lpm_source` distinguish `calibrator` and `instrument_record`.
+Fallbacks retain `campaign` or `config`. Unresolved scans retain null flows
+and source `unavailable`. See [Configuration, inputs and outputs](../config/main_inv/DEFAULTS.md#1-configuration-inputs-and-outputs).
+
 | Key | Rule | Purpose |
 | --- | --- | --- |
 | `inputs.record_ids` | Campaign | Database record ids to read, empty for all |
+| `campaigns.calibrated_flows` | Campaign | Flows of the mobility classifier (`dma_aerosol_flow_lpm`, `dma_sheath_flow_lpm`) that take the campaign value, measured with a flow calibrator, in place of the instrument record. Empty by default |
 | `campaigns.table`, `inputs.campaign_manifest`, `inputs.campaign_ledger`, `inputs.campaign_schema` | Campaign | Campaign table of a tandem run with its manifest, ledger and schema, each checked by SHA-256 |
 | `inputs.databases`, `inputs.exports_dir` | Campaign | Instrument databases, matched by SHA-256 to the table, and the folder of the exports of scans without a complete record |
 | `observation.dead_time_unit` | Campaign | `unknown` keeps the nominal bin exposure, `microsecond` sets the live time to the bin time less the dead time |

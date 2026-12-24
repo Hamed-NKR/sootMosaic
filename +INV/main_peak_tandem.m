@@ -1374,12 +1374,48 @@ end
 end
 
 function out = input_digests(input)
-% File names and digests of the campaign input, none for given sweeps
+% Campaign input digests and scan states, empty for supplied sweeps
 out = struct('table', [], 'manifest', [], 'ledger', [], 'schema', [], ...
-    'databases', [], 'exports', []);
+    'databases', [], 'exports', [], 'scans', []);
 if isempty(input), return; end
-for name = fieldnames(out)'
+for name = {'table', 'manifest', 'ledger', 'schema', 'databases', 'exports'}
     out.(name{1}) = input.(name{1});
+end
+flows = {'dma_aerosol_flow_lpm', 'dma_sheath_flow_lpm', ...
+    'dma_excess_flow_lpm', 'impactor_flow_lpm', ...
+    'dma_aerosol_flow_lpm_source', 'dma_sheath_flow_lpm_source'};
+out.scans = repmat(struct('scan_key', '', 'state', struct(), 'reason', ''), ...
+    size(input.scans));
+for k = 1:numel(input.scans)
+    scan = input.scans(k);
+    out.scans(k).scan_key = scan.scan_key;
+    for name = flows
+        value = scan.state.(name{1});
+        if endsWith(name{1}, '_source') && ~any(strcmp(value, ...
+                {'instrument_record', 'calibrator', 'campaign', ...
+                'default', 'config', 'derived', 'registry', 'profile', ...
+                'unavailable'}))
+            value = 'unavailable';
+        end
+        out.scans(k).state.(name{1}) = value;
+    end
+    switch scan.reason
+        case ''
+            reason = '';
+        case 'excluded in the campaign table'
+            reason = 'excluded in the campaign table';
+        case 'link_unresolved'
+            reason = 'link unresolved';
+        case 'F3: no complete raw record, MCC-off export as fallback'
+            reason = 'no complete raw record, uncorrected export used';
+        case 'no complete raw record, export not read'
+            reason = 'no complete raw record, export not read';
+        case 'X6: no complete raw record and no MCC-off export'
+            reason = 'no complete raw record or uncorrected export';
+        otherwise
+            reason = 'scan unavailable';
+    end
+    out.scans(k).reason = reason;
 end
 end
 

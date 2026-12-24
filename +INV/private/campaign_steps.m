@@ -695,6 +695,7 @@ else
     scan.dilution = dilution_factors(row, one.data);
     [data, scan.flags, links] = state_stand_ins(one.data);
     [campaign, sources] = campaign_values(row, cfg);
+    data = followed_flows(data, links, scan.flags, campaign, cfg);
     scan.config = UTILS.LOAD_MAIN_INV_CONFIG(config_path, data, campaign);
     scan.config.stand_ins = links;
     scan.flags = [scan.flags, sources];
@@ -751,6 +752,7 @@ if ~isfield(data.scan, 'neutralizer_on')
     flags{end+1} = 'neutralizer_on from the x-ray flag of the record';
 end
 [campaign, sources, tubes] = campaign_values(row, cfg);
+data = followed_flows(data, links, stand_ins, campaign, cfg);
 c = UTILS.LOAD_MAIN_INV_CONFIG(config_path, data, campaign);
 g = split_geometry(c.dma_scan, data.scan, 'campaign_steps');
 [listed, added] = downstream_tubes(tubes, g, c, row);
@@ -824,6 +826,25 @@ if (~isfield(data, 'instruments') || ...
         isfield(s, 'dma_aerosol_flow_lpm')
     data.instruments.impactor_flow_lpm = s.dma_aerosol_flow_lpm;
     flags{end+1} = 'impactor_flow_lpm from dma_aerosol_flow_lpm';
+end
+end
+
+function data = followed_flows(data, links, stand_ins, campaign, cfg)
+% Values that stand in for a flow of the record follow the flow of a...
+    % ...calibrator where campaigns.calibrated_flows puts it first. The excess...
+    % ...flow keeps the closed sheath loop, and the impactor carries the...
+    % ...aerosol flow
+named = cfg.campaigns.calibrated_flows;
+if isempty(named), return; end
+value = campaign.values.scan;
+if any(strcmp(named, 'dma_sheath_flow_lpm')) && ...
+        isfield(value, 'dma_sheath_flow_lpm') && isfield(links, 'dma_excess_flow_lpm')
+    data.scan.dma_excess_flow_lpm = value.dma_sheath_flow_lpm;
+end
+if any(strcmp(named, 'dma_aerosol_flow_lpm')) && ...
+        isfield(value, 'dma_aerosol_flow_lpm') && ...
+        any(strcmp(stand_ins, 'impactor_flow_lpm from dma_aerosol_flow_lpm'))
+    data.instruments.impactor_flow_lpm = value.dma_aerosol_flow_lpm;
 end
 end
 
@@ -1012,9 +1033,11 @@ end
 
 function [state, reasons] = saved_state(c, d)
 % Selected state of one resolved scan and the paths and reasons of the...
-    % ...campaign values its configuration took. A row without a resolved...
-    % ...scan keeps NaN values and no reason
+    % ...campaign values its configuration took. Mobility flows retain their...
+    % ...selected sources. An unresolved scan has NaN flows and source...
+    % ...unavailable
 paths = {'scan', 'aac_temperature_deg_c'; 'scan', 'aac_pressure_kpa'; ...
+    'scan', 'dma_aerosol_flow_lpm'; 'scan', 'dma_sheath_flow_lpm'; ...
     'scan', 'dma_excess_flow_lpm'; 'instruments', 'impactor_flow_lpm'; ...
     'instruments', 'impactor_nozzle_cm'; 'scan', 'neutralizer_on'};
 state = struct();
@@ -1025,6 +1048,22 @@ for k = 1:size(paths, 1)
         value = c.(paths{k, 1}).(paths{k, 2});
     end
     state.(paths{k, 2}) = value;
+end
+for name = {'dma_aerosol_flow_lpm', 'dma_sheath_flow_lpm'}
+    source = 'unavailable';
+    if ~isempty(c)
+        r = c.reading(strcmp({c.reading.path}, ['scan.' name{1}]));
+        if ~isempty(r)
+            source = r.source;
+            if strcmp(source, 'data')
+                source = 'instrument_record';
+            elseif strcmp(source, 'campaign') && ...
+                    any(strcmp(c.campaigns.calibrated_flows, name{1}))
+                source = 'calibrator';
+            end
+        end
+    end
+    state.([name{1} '_source']) = source;
 end
 state.dilution_table_ratio = d.table_ratio;
 state.software_dilution_factor = d.software;
@@ -1082,9 +1121,11 @@ function [totals, details] = bracket_totals(brackets, records, config_path, cfg,
     % ...volumes without dead time normalized to one. For an unchanged size...
     % ...distribution and response it follows the source amplitude, whatever...
     % ...the dead times of the bins are (cm^-3)
+none = struct('table_ratio', NaN, 'software', NaN, 'total', NaN);
+[state, reasons] = saved_state([], none);
 totals = struct('scan_key', {brackets.scan_key}, 'stamp', [], 'total', [], ...
-    'variance', [], 'settings', '', 'gas', [], 'state', [], ...
-    'flags', {{}}, 'reasons', [], 'geometry', []);
+    'variance', [], 'settings', '', 'gas', [], 'state', state, ...
+    'flags', {{}}, 'reasons', {reasons}, 'geometry', []);
 details = struct('stage', {}, 'scan_key', {}, 'reason', {}, 'message', {});
 if isempty(brackets), return; end
 gamma2 = coefficient(model, 'gamma2_cm6_inv');
@@ -1100,6 +1141,7 @@ for k = 1:numel(brackets)
             integer(b.db_record_id, 'db_record_id')));
         [obs, c, flags, d, totals(k).geometry] = record_observation(record, b, ...
             config_path, cfg);
+        [totals(k).state, totals(k).reasons] = saved_state(c, d);
         counts = obs.values(:);
         volume = obs.sample_volume_cm3(:);
         rate = counts./volume;
@@ -1120,7 +1162,6 @@ for k = 1:numel(brackets)
             c.variance.floor_counts)+gamma2*volume.^2+tau2*counts.^2)./volume.^2);
         totals(k).settings = settings_key(c, obs, weights);
         totals(k).gas = gas_state(c);
-        [totals(k).state, totals(k).reasons] = saved_state(c, d);
         totals(k).flags = flags;
     catch err
         if ~keep, rethrow(err); end
@@ -1282,8 +1323,8 @@ end
 end
 
 function totals = unread_totals(brackets)
-% Entries of the bracket rows when their records are not read, no state,...
-    % ...no flag and no reason
+% Entries of unread bracket rows with unavailable state values and...
+    % ...empty flags and reasons
 none = struct('table_ratio', NaN, 'software', NaN, 'total', NaN);
 [state, reasons] = saved_state([], none);
 totals = repmat(struct('state', state, 'flags', {{}}, 'reasons', reasons, ...
